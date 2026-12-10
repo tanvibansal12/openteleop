@@ -7,6 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from openteleop.adapters.base import ArmInfo, Capabilities, JointInfo, RobotState
+from openteleop.control.gravity import GravityFeedforward
 from openteleop.robots.registry import RobotSpec
 from openteleop.simulation.scene import build_scene
 
@@ -63,6 +64,9 @@ class MujocoAdapter:
         self.object_ids = [_id(m, mujoco.mjtObj.mjOBJ_BODY, b) for b in self.object_bodies]
         self._obj_index = {b: i for i, b in enumerate(self.object_ids)}
         self._f6 = np.zeros(6)
+        self.gravity_ff = (
+            GravityFeedforward(m, self.arm_qadr, self.arm_vadr, self.arm_act) if robot.gravity_feedforward else None
+        )
         self.reset()
 
     # ---- RobotAdapter -------------------------------------------------------
@@ -103,7 +107,10 @@ class MujocoAdapter:
         )
 
     def set_joint_targets(self, q: NDArray[np.float64]) -> None:
-        self.data.ctrl[self.arm_act] = q
+        if self.gravity_ff is not None:
+            self.data.ctrl[self.arm_act] = self.gravity_ff.ctrl(self.data.qpos, q)
+        else:
+            self.data.ctrl[self.arm_act] = q
 
     def set_grippers(self, openings: NDArray[np.float64]) -> None:
         for a, act, o in zip(self.robot.arms, self.grip_act, openings):

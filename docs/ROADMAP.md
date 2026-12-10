@@ -47,6 +47,9 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   shapes, handover predicate, scripted handover success); all runtime tests run on ALOHA; IK round
   trips per arm. Browser: handover task succeeded (39 s) and its episode replayed with Δq = 0.*
   ☐ Bimanual webcam tracking (two hands) not implemented; webcam drives the selected arm.
+- ✅ ALOHA gravity feed-forward in the controller (physics unchanged): static sag 15.7 → 0.0 mm.
+  *`test_gravity.py` (sag removed with it, still present without it, closed-form check against
+  inverse dynamics, actuator validation, bit-exact command replay).*
 - ☐ Hardware adapter skeleton for SO-101 via LeRobot. **Untested until physical validation.**
 
 ## M5 — Input methods
@@ -104,7 +107,8 @@ See [EPISODES.md](EPISODES.md).
 - Episode saves run in a worker thread; a very long episode (minutes) takes a moment to compress
   and appears in the list when done.
 - The bottom panel is cramped below ~1000 px window width.
-- ALOHA sags ~16 mm under gravity at the neutral pose (no gravity compensation, as on the real
-  robot); targets and actual EE frames show the offset.
+- ALOHA gravity feed-forward is controller-side and sim-validated only: it does not compensate held
+  payloads or joint friction (~2 mm residual after moves) and is clipped by `ctrlrange` at joint
+  limits. A hardware implementation (Dynamixel goal offset / current feed-forward) is untested.
 - The handover check accepts a table relay (place, then re-grasp by the other arm) as well as a
   mid-air exchange: it requires every arm to have touched the cube, not simultaneous contact.

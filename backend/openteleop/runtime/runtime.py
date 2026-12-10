@@ -346,6 +346,10 @@ class Runtime:
             "sensors": list(r.sensors),
             "optional": sorted(caps.optional),
             "notes": list(r.notes),
+            "control": {
+                "gravity_feedforward": r.gravity_feedforward,
+                "gravity_compensation_physics": r.gravity_compensation,
+            },
             "timing": {
                 "physics_dt": float(self.adapter.model.opt.timestep),
                 "control_dt": self.control_dt,

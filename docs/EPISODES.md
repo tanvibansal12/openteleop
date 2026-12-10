@@ -15,7 +15,7 @@ index *i*. Recording does not require the robot to be armed; idle and disarmed p
 | `t` | (T,) | s, sim time since episode start |
 | `wall_time` | (T,) | ms, server wall clock (unix epoch) |
 | `qpos`, `qvel` | (T, nq), (T, nv) | full MuJoCo state (robot + free-joint objects) |
-| `ctrl` | (T, nu) | full actuator command applied during the tick — exact action for command replay |
+| `ctrl` | (T, nu) | full actuator command applied during the tick — exact action for command replay (includes the gravity feed-forward offset on robots that use it; `action_q` is the joint setpoint before that offset) |
 | `action_q` | (T, n_joints) | rad\|m, arm setpoint after velocity limiting (what the actuators tracked) |
 | `action_q_goal` | (T, n_joints) | rad\|m, operator goal after IK + limit clamping, before velocity limiting |
 | `action_gripper` | (T, n_arms) | normalised opening command per arm, 0 = closed |

@@ -12,6 +12,7 @@ What works today (all verified by tests and/or in the browser):
 * SO-101 (5-DoF + jaw), Franka Panda (7-DoF + hand) and bimanual ALOHA 2 (2 × 6-DoF + grippers)
   from MuJoCo Menagerie, rendered from the compiled MuJoCo model; poses streamed from the simulator.
   Robots are registry entries: ALOHA needed no robot-specific runtime or frontend code.
+  ALOHA uses controller-side gravity feed-forward (physics keeps full gravity).
 * Direct manipulation: drag the gripper, or use the translate/rotate gizmo; damped-least-squares IK
   in the loop with reachability/limit status and residuals.
 * Joint sliders (generated from the robot description), gripper control, Cartesian jog, keyboard.
@@ -61,7 +62,7 @@ Open http://127.0.0.1:5173.
 ## Verify
 
 ```bash
-./scripts/check.sh     # ruff, mypy --strict, pytest (91), tsc, oxlint, vitest (10), vite build
+./scripts/check.sh     # ruff, mypy --strict, pytest (96), tsc, oxlint, vitest (10), vite build
 ```
 
 Key tests: `backend/tests/test_ik.py` (FK∘IK round trip, unreachable reporting),

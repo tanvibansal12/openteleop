@@ -83,6 +83,10 @@ class RobotSpec:
     # Model the vendor controller's gravity compensation (MuJoCo body `gravcomp`). Only
     # true when the real robot's own low-level controller compensates gravity.
     gravity_compensation: bool = False
+    # Controller-side gravity feed-forward (openteleop.control.gravity): physics keeps full
+    # gravity, the position setpoints are offset by g(q_cmd) / kp. Use when the arm's servos
+    # sag and the real robot's controller could apply the same offset.
+    gravity_feedforward: bool = False
     # Pick-and-place target zone on the work surface: ((x, y) centre [m], half-width [m]).
     # Must be IK-reachable at cube height; None disables place tasks for this robot.
     place_zone: tuple[tuple[float, float], float] | None = None
@@ -228,7 +232,12 @@ ALOHA = RobotSpec(
     object_region=((-0.26, -0.20), (-0.05, 0.15)),
     cube_half_size=0.02,
     place_zone=((0.22, 0.05), 0.05),
-    notes=("Arm bases at x = -0.469 (left) and +0.469 (right); work surface = tabletop (z = 0).",),
+    # The sysID'd P gains alone sag ~16 mm at the neutral pose; physics stays unmodified.
+    gravity_feedforward=True,
+    notes=(
+        "Arm bases at x = -0.469 (left) and +0.469 (right); work surface = tabletop (z = 0).",
+        "Gravity feed-forward on the position setpoints (controller-side; untested on hardware).",
+    ),
 )
 
 ROBOTS: dict[str, RobotSpec] = {r.id: r for r in (SO101, FRANKA, ALOHA)}
