@@ -1,0 +1,40 @@
+import { useTeleop } from '../stores/teleop'
+import { snapTargetToEe } from '../controls/targetActions'
+
+export function TopBar() {
+  const status = useTeleop((s) => s.status)
+  const caps = useTeleop((s) => s.caps)
+  const armed = useTeleop((s) => s.state?.armed ?? false)
+  const simTime = useTeleop((s) => s.state?.sim_time ?? 0)
+  const rtf = useTeleop((s) => s.state?.rtf ?? 0)
+  const rtt = useTeleop((s) => s.rttMs)
+  const lat = useTeleop((s) => s.cmdLatencyMs)
+  const send = useTeleop((s) => s.send)
+  return (
+    <div className="topbar">
+      <span className="brand">OpenTeleop</span>
+      <span className="sep" />
+      <span className="mono">{caps?.display_name ?? '—'}</span>
+      <span className={`pill ${status}`}><i />{status === 'open' ? 'connected' : status}</span>
+      <span className="pill"><i className={caps?.simulated ? 'sim' : ''} />{caps?.simulated ? 'MuJoCo sim' : '—'}</span>
+      <span className="metric mono" title="Simulated time / real-time factor (measured over 1 s)">t {simTime.toFixed(1)} s · RTF {rtf.toFixed(2)}</span>
+      <span className="metric mono" title="WebSocket ping round-trip, EWMA">RTT {rtt === null ? '—' : `${rtt.toFixed(1)} ms`}</span>
+      <span className="metric mono" title="Command sent → first state reflecting it (includes ≤33 ms telemetry period + 10 ms control tick), EWMA">
+        cmd→state {lat === null ? '—' : `${lat.toFixed(0)} ms`}
+      </span>
+      <span className="grow" />
+      <button
+        className={`btn ${armed ? 'armed' : ''}`}
+        disabled={status !== 'open'}
+        onClick={() => {
+          send({ type: 'set_armed', armed: !armed })
+          if (!armed) snapTargetToEe()
+        }}
+      >
+        {armed ? 'Armed' : 'Arm'}
+      </button>
+      <button className="btn" disabled={status !== 'open'} onClick={() => send({ type: 'reset' })}>Reset</button>
+      <button className="btn stop" disabled={status !== 'open'} onClick={() => send({ type: 'stop' })} title="Space">STOP</button>
+    </div>
+  )
+}
