@@ -20,6 +20,9 @@ from numpy.typing import NDArray
 
 from openteleop.adapters.mujoco_sim import MujocoAdapter
 from openteleop.kinematics.ik import IkResult, IkSolver
+from openteleop.recording.episode import Episode
+from openteleop.recording.playback import Playback, PlaybackMode
+from openteleop.recording.recorder import Recorder
 from openteleop.robots.registry import RobotSpec, get_robot
 from openteleop.safety.limits import CommandRejected, clamp_to_limits, clamp_to_workspace, rate_limit
 
@@ -38,11 +41,17 @@ class IkReport:
 class Runtime:
     def __init__(self, robot_id: str = "so101", scene: str = "cubes", control_dt: float = 0.01):
         self.control_dt = control_dt
+        self.recorder: Recorder | None = None
+        self.playback: Playback | None = None
+        # Episodes ended by the runtime itself (reset, robot switch, length cap); drained by the server.
+        self.finished: list[Episode] = []
         self.load(robot_id, scene)
 
     # ---- lifecycle ----------------------------------------------------------
     def load(self, robot_id: str, scene: str) -> None:
         robot: RobotSpec = get_robot(robot_id)
+        self._end_recording("robot_switch")
+        self.playback = None
         self.robot = robot
         self.scene = scene
         self.adapter = MujocoAdapter(robot, scene)
@@ -59,6 +68,9 @@ class Runtime:
         self.reset()
 
     def reset(self) -> None:
+        # A reset is a state discontinuity: it ends the episode so command replay stays valid.
+        self._end_recording("reset")
+        self.playback = None
         self.adapter.reset()
         home = np.array(self.robot.home)
         self.goal_q = home.copy()
@@ -67,13 +79,20 @@ class Runtime:
         self.gripper_cmd = self.robot.gripper_home
         self.last_ik: IkReport | None = None
         self.last_cmd_seq = -1
+        self.last_source: str | None = None
 
     # ---- commands (all raise CommandRejected on invalid input) -------------
     def _require_armed(self) -> None:
+        if self.playback is not None:
+            raise CommandRejected("playback_active", "stop playback before commanding the robot")
         if not self.armed:
             raise CommandRejected("not_armed", "motion commands require the robot to be armed")
 
     def set_armed(self, armed: bool) -> None:
+        if armed and self.playback is not None:
+            raise CommandRejected("playback_active", "stop playback before arming")
+        if armed != self.armed and self.recorder is not None:
+            self.recorder.event("arm" if armed else "disarm", sim_time=self.adapter.data.time)
         if armed and not self.armed:
             # Re-arm from the current measured state: never resume an old goal.
             q = self.adapter.get_state().q
@@ -83,6 +102,11 @@ class Runtime:
 
     def stop(self) -> None:
         """Stop motion: disarm and hold the measured configuration."""
+        if self.playback is not None:
+            self.stop_playback()
+            return
+        if self.recorder is not None:
+            self.recorder.event("stop", sim_time=self.adapter.data.time)  # operator intervention
         self.armed = False
         q = self.adapter.get_state().q
         self.goal_q = q.copy()
@@ -90,8 +114,9 @@ class Runtime:
         self.gripper_goal = self.gripper_cmd
         self.adapter.stop()
 
-    def joint_targets(self, seq: int, targets: dict[str, float]) -> bool:
+    def joint_targets(self, seq: int, targets: dict[str, float], source: str | None = None) -> bool:
         self._require_armed()
+        self.last_source = source or "joint"
         unknown = set(targets) - set(self.robot.arm_joints)
         if unknown:
             raise CommandRejected("unknown_joint", f"unknown joint(s): {sorted(unknown)}")
@@ -104,8 +129,11 @@ class Runtime:
         self.last_cmd_seq = seq
         return c.clamped
 
-    def cartesian_target(self, seq: int, pos: list[float], quat: list[float] | None) -> IkReport:
+    def cartesian_target(
+        self, seq: int, pos: list[float], quat: list[float] | None, source: str | None = None
+    ) -> IkReport:
         self._require_armed()
+        self.last_source = source or "cartesian"
         c = clamp_to_workspace(np.asarray(pos, float), self.ws_lo, self.ws_hi)
         q_target = None
         if quat is not None and self.robot.ik_mode == "pose":
@@ -120,8 +148,9 @@ class Runtime:
         self.last_ik = IkReport(seq, res, c.value, q_target, c.clamped)
         return self.last_ik
 
-    def gripper(self, seq: int, opening: float) -> None:
+    def gripper(self, seq: int, opening: float, source: str | None = None) -> None:
         self._require_armed()
+        self.last_source = source or "gripper"
         if self.robot.gripper is None:
             raise CommandRejected("no_gripper", f"{self.robot.id} has no gripper")
         if not np.isfinite(opening):
@@ -131,6 +160,9 @@ class Runtime:
 
     # ---- control loop -------------------------------------------------------
     def tick(self) -> None:
+        if self.playback is not None:
+            self.playback.step()
+            return
         dt = self.control_dt
         self.cmd_q = rate_limit(self.cmd_q, self.goal_q, self.vmax, dt)
         self.adapter.set_joint_targets(self.cmd_q)
@@ -138,6 +170,63 @@ class Runtime:
         self.gripper_cmd += g
         self.adapter.set_gripper(self.gripper_cmd)
         self.adapter.step(self.substeps)
+        if self.recorder is not None:
+            self.recorder.sample(self)
+            if self.recorder.full(self):
+                self._end_recording("max_length")
+
+    # ---- recording ----------------------------------------------------------
+    def start_recording(self, task: str = "", notes: str = "", control_mode: str | None = None) -> str:
+        if self.recorder is not None:
+            raise CommandRejected("already_recording", "a recording is already in progress")
+        if self.playback is not None:
+            raise CommandRejected("playback_active", "cannot record during playback")
+        self.recorder = Recorder(self, task, notes, control_mode)
+        return self.recorder.id
+
+    def stop_recording(self, outcome: str = "unlabeled") -> Episode:
+        if self.recorder is None:
+            raise CommandRejected("not_recording", "no recording in progress")
+        ep = self.recorder.finish(outcome, "operator")
+        self.recorder = None
+        return ep
+
+    def _end_recording(self, reason: str) -> None:
+        if getattr(self, "recorder", None) is not None:
+            assert self.recorder is not None
+            self.finished.append(self.recorder.finish("unlabeled", reason))
+            self.recorder = None
+
+    # ---- playback -----------------------------------------------------------
+    def start_playback(self, ep: Episode, mode: PlaybackMode) -> None:
+        if self.recorder is not None:
+            raise CommandRejected("recording_active", "stop recording before playback")
+        if ep.meta["robot_id"] != self.robot.id or ep.meta["scene"] != self.scene:
+            self.load(ep.meta["robot_id"], ep.meta["scene"])
+        self.armed = False
+        self._pre_playback = np.empty_like(ep.initial_state)
+        spec = mujoco.mjtState.mjSTATE_INTEGRATION
+        mujoco.mj_getState(self.adapter.model, self.adapter.data, self._pre_playback, spec)
+        try:
+            pb = Playback(ep, mode, self.adapter.model, self.adapter.data, self.substeps)
+        except ValueError as e:
+            raise CommandRejected("episode_incompatible", str(e)) from e
+        pb.bind(self.adapter.arm_qadr, self.adapter.object_ids)
+        self.playback = pb
+
+    def stop_playback(self) -> None:
+        """End playback and restore the live simulation exactly as it was before playback."""
+        if self.playback is None:
+            raise CommandRejected("not_playing", "no playback in progress")
+        self.playback = None
+        mujoco.mj_setState(
+            self.adapter.model, self.adapter.data, self._pre_playback, mujoco.mjtState.mjSTATE_INTEGRATION
+        )
+        mujoco.mj_forward(self.adapter.model, self.adapter.data)
+        q = self.adapter.get_state().q
+        self.goal_q = q.copy()
+        self.cmd_q = q.copy()
+        self.adapter.set_joint_targets(q)
 
     # ---- telemetry ----------------------------------------------------------
     def capabilities_dict(self) -> dict[str, Any]:
@@ -173,8 +262,18 @@ class Runtime:
             },
         }
 
+    def _commanded(self) -> tuple[list[float], list[float], float, float]:
+        """(q_cmd, q_goal, gripper_cmd, gripper_goal); during playback, the episode's recorded actions."""
+        pb = self.playback
+        if pb is not None and pb.n:
+            a, i = pb.ep.arrays, pb.i
+            g = float(a["action_gripper"][i])
+            return a["action_q"][i].tolist(), a["action_q_goal"][i].tolist(), g, g
+        return self.cmd_q.tolist(), self.goal_q.tolist(), self.gripper_cmd, self.gripper_goal
+
     def snapshot(self) -> dict[str, Any]:
         s = self.adapter.get_state()
+        q_cmd, q_goal, g_cmd, g_goal = self._commanded()
         obs = self.adapter.observations()
         ik = None
         if self.last_ik is not None:
@@ -198,11 +297,15 @@ class Runtime:
             "last_cmd_seq": self.last_cmd_seq,
             "q": s.q.tolist(),
             "qd": s.qd.tolist(),
-            "q_cmd": self.cmd_q.tolist(),
-            "q_goal": self.goal_q.tolist(),
-            "gripper": {"q": s.gripper_q.tolist(), "cmd": self.gripper_cmd, "goal": self.gripper_goal},
+            "q_cmd": q_cmd,
+            "q_goal": q_goal,
+            "gripper": {"q": s.gripper_q.tolist(), "cmd": g_cmd, "goal": g_goal},
             "ee": {"pos": s.ee_pos.tolist(), "quat": s.ee_quat.tolist()},
             "ik": ik,
             "contacts": obs["contacts"],
+            "recording": None
+            if self.recorder is None
+            else {"episode_id": self.recorder.id, "duration": self.recorder.elapsed(self)},
+            "playback": None if self.playback is None else self.playback.status(),
             "bodies": np.round(self.adapter.body_poses(), 6).ravel().tolist(),
         }

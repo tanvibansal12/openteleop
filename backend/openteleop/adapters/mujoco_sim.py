@@ -45,6 +45,8 @@ class MujocoAdapter:
             else np.array([], int)
         )
         self.object_ids = [_id(m, mujoco.mjtObj.mjOBJ_BODY, b) for b in self.object_bodies]
+        self._obj_index = {b: i for i, b in enumerate(self.object_ids)}
+        self._f6 = np.zeros(6)
         self.reset()
 
     # ---- RobotAdapter -------------------------------------------------------
@@ -115,6 +117,22 @@ class MujocoAdapter:
             },
             "contacts": int(d.ncon),
         }
+
+    def object_contact_forces(self) -> NDArray[np.float64]:
+        """Per object: sum of contact normal force magnitudes [N] over its active contacts."""
+        out = np.zeros(len(self.object_ids))
+        m, d = self.model, self.data
+        for k in range(d.ncon):
+            c = d.contact[k]
+            idx = [self._obj_index.get(int(m.geom_bodyid[g])) for g in (c.geom1, c.geom2)]
+            if idx[0] is None and idx[1] is None:
+                continue
+            mujoco.mj_contactForce(m, d, k, self._f6)
+            fn = abs(float(self._f6[0]))  # contact frame: x = normal
+            for i in idx:
+                if i is not None:
+                    out[i] += fn
+        return out
 
     # ---- simulation-only ----------------------------------------------------
     def step(self, n: int) -> None:

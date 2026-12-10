@@ -25,8 +25,8 @@ def test_model_endpoints() -> None:
 def test_ws_control_roundtrip_and_stale_rejection() -> None:
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         welcome = _recv_until(ws, "welcome")
-        assert welcome["protocol"] == "0.1"
-        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.1"})
+        assert welcome["protocol"] == "0.2"
+        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.2"})
         ws.send_json({"type": "set_armed", "seq": 1, "armed": True})
         ws.send_json({"type": "joint_targets", "seq": 2, "targets": {"shoulder_pan": 0.3}})
         st = _recv_until(ws, "state")
@@ -68,3 +68,54 @@ def test_new_owner_does_not_inherit_command_acks() -> None:
             for _ in range(5):
                 st = _recv_until(ws2, "state")
             assert st["last_cmd_seq"] < 0  # nothing acknowledged for the new session yet
+
+
+def test_record_playback_export_over_api(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import io
+    import json
+
+    from openteleop.api import server
+
+    monkeypatch.setattr(server, "DATA_DIR", tmp_path)
+    with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "set_armed", "seq": 1, "armed": True})
+        ws.send_json({"type": "record_start", "seq": 2, "task": "test", "control_mode": "joint"})
+        assert _recv_until(ws, "recording_started")["episode_id"]
+        ws.send_json({"type": "joint_targets", "seq": 3, "targets": {"shoulder_pan": 0.2}, "source": "joint_slider"})
+        for _ in range(10):
+            _recv_until(ws, "state")
+        ws.send_json({"type": "record_stop", "seq": 4, "outcome": "success"})
+        saved = _recv_until(ws, "episode_saved")["episode"]
+        eid = saved["id"]
+        assert saved["outcome"] == "success" and saved["n_samples"] > 10
+
+        assert [e["id"] for e in c.get("/api/episodes").json()] == [eid]
+        traj = c.get(f"/api/episodes/{eid}/trajectory").json()
+        assert len(traj["t"]) == len(traj["ee_pos"]) and traj["joints"][0] == "shoulder_pan"
+
+        def _strict(x: str) -> None:
+            raise ValueError(f"non-standard JSON constant {x}")
+
+        # Strict parse: browsers reject NaN/Infinity, so the export must never contain them.
+        full = json.loads(c.get(f"/api/episodes/{eid}/export.json").content, parse_constant=_strict)
+        assert full["arrays"]["ik_position_error"][0] is None  # no IK solve yet -> null, not NaN
+        assert full["meta"]["input_sources"] == ["none", "joint_slider"]
+        z = np.load(io.BytesIO(c.get(f"/api/episodes/{eid}/export.npz").content))
+        assert z["qpos"].shape[0] == saved["n_samples"] and "metadata_json" in z.files
+
+        ws.send_json({"type": "playback_start", "seq": 5, "episode_id": eid, "mode": "command"})
+        st = _recv_until(ws, "state")
+        while st["playback"] is None or not st["playback"]["done"]:
+            st = _recv_until(ws, "state")
+        assert st["playback"]["max_q_divergence"] == 0.0
+        ws.send_json({"type": "joint_targets", "seq": 6, "targets": {"shoulder_pan": 0.0}})
+        assert _recv_until(ws, "error")["code"] == "playback_active"
+        ws.send_json({"type": "playback_control", "seq": 7, "action": "stop"})
+        st = _recv_until(ws, "state")
+        while st["playback"] is not None:
+            st = _recv_until(ws, "state")
+
+        assert c.patch(f"/api/episodes/{eid}", json={"outcome": "failure"}).json()["outcome"] == "failure"
+        assert c.delete(f"/api/episodes/{eid}").status_code == 200
+        assert c.get(f"/api/episodes/{eid}").status_code == 404
+        assert c.get("/api/episodes/..%2F..%2Fetc").status_code == 404

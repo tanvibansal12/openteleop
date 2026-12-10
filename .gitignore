@@ -13,3 +13,4 @@ apps/web/dist/
 robots/_vendor/
 # OS
 .DS_Store
+data/

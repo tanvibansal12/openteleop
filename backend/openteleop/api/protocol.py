@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-PROTOCOL_VERSION = "0.1"
+PROTOCOL_VERSION = "0.2"
 
 
 class _Msg(BaseModel):
@@ -46,8 +46,12 @@ class SetArmed(_Msg):
     armed: bool
 
 
+Source = Annotated[str, Field(max_length=32, pattern=r"^[a-z0-9_]+$")]
+
+
 class JointTargets(_Msg):
     type: Literal["joint_targets"]
+    source: Source | None = None  # input device tag recorded with the action
     targets: dict[str, float]
 
     @field_validator("targets")
@@ -59,6 +63,7 @@ class JointTargets(_Msg):
 
 class CartesianTarget(_Msg):
     type: Literal["cartesian_target"]
+    source: Source | None = None
     frame: Literal["world"] = "world"
     position: Annotated[list[float], Field(min_length=3, max_length=3)]
     quaternion: Annotated[list[float], Field(min_length=4, max_length=4)] | None = None
@@ -71,6 +76,7 @@ class CartesianTarget(_Msg):
 
 class Gripper(_Msg):
     type: Literal["gripper"]
+    source: Source | None = None
     opening: float = Field(ge=0.0, le=1.0)  # 0 closed, 1 open
 
 
@@ -82,8 +88,44 @@ class Stop(_Msg):
     type: Literal["stop"]
 
 
+class RecordStart(_Msg):
+    type: Literal["record_start"]
+    task: str = Field(default="", max_length=500)
+    notes: str = Field(default="", max_length=2000)
+    control_mode: Source | None = None
+
+
+class RecordStop(_Msg):
+    type: Literal["record_stop"]
+    outcome: Literal["success", "failure", "unlabeled"] = "unlabeled"
+
+
+class PlaybackStart(_Msg):
+    type: Literal["playback_start"]
+    episode_id: str = Field(max_length=64)
+    mode: Literal["state", "command"]
+
+
+class PlaybackControl(_Msg):
+    type: Literal["playback_control"]
+    action: Literal["pause", "resume", "stop", "seek"]
+    t: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)  # seek time [s]
+
+
 ClientMessage = Annotated[
-    Hello | Ping | SelectRobot | SetArmed | JointTargets | CartesianTarget | Gripper | Reset | Stop,
+    Hello
+    | Ping
+    | SelectRobot
+    | SetArmed
+    | JointTargets
+    | CartesianTarget
+    | Gripper
+    | Reset
+    | Stop
+    | RecordStart
+    | RecordStop
+    | PlaybackStart
+    | PlaybackControl,
     Field(discriminator="type"),
 ]
 client_message = TypeAdapter(ClientMessage)

@@ -33,3 +33,22 @@ def test_nan_rejected() -> None:
     raw = '{"type": "joint_targets", "seq": 1, "targets": {"j": NaN}}'
     with pytest.raises(ValidationError):
         client_message.validate_json(raw)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"type": "gripper", "seq": 1, "opening": 0.5, "source": "Bad Source!"},
+        {"type": "playback_start", "seq": 1, "episode_id": "x", "mode": "fast"},
+        {"type": "playback_control", "seq": 1, "action": "seek", "t": -1.0},
+        {"type": "record_stop", "seq": 1, "outcome": "great"},
+    ],
+)
+def test_recording_messages_validated(payload: dict) -> None:
+    with pytest.raises(ValidationError):
+        client_message.validate_json(json.dumps(payload))
+
+
+def test_seek_nan_rejected() -> None:
+    with pytest.raises(ValidationError):
+        client_message.validate_json('{"type": "playback_control", "seq": 1, "action": "seek", "t": NaN}')

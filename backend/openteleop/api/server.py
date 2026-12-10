@@ -12,15 +12,18 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import itertools
+import json
 import logging
+import os
 import time
 from collections import deque
 from functools import lru_cache
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from openteleop.api.protocol import (
     PROTOCOL_VERSION,
@@ -29,13 +32,18 @@ from openteleop.api.protocol import (
     Hello,
     JointTargets,
     Ping,
+    PlaybackControl,
+    PlaybackStart,
+    RecordStart,
+    RecordStop,
     Reset,
     SelectRobot,
     SetArmed,
     Stop,
     client_message,
 )
-from openteleop.robots.registry import ROBOTS, get_robot
+from openteleop.recording.episode import Episode, EpisodeStore, Outcome
+from openteleop.robots.registry import REPO_ROOT, ROBOTS, get_robot
 from openteleop.runtime.runtime import Runtime
 from openteleop.safety.limits import CommandRejected, RateLimiter, SequenceGuard
 from openteleop.simulation.geometry import mesh_blob, model_descriptor
@@ -47,6 +55,7 @@ TELEMETRY_HZ = 30.0
 WATCHDOG_S = 1.0  # owner silence (no msg incl. ping) that disarms the robot
 CMD_RATE_HZ = 200.0
 CMD_BURST = 50
+DATA_DIR = Path(os.environ.get("OPENTELEOP_DATA_DIR", REPO_ROOT / "data" / "episodes"))
 
 
 class Client:
@@ -84,6 +93,27 @@ class Hub:
         self.rtf = 0.0  # measured real-time factor over the last second
         self.control_overruns = 0
         self.tasks: list[asyncio.Task[None]] = []
+        self.store = EpisodeStore(DATA_DIR)
+        self._saves: set[asyncio.Task[None]] = set()
+
+    def save_episode(self, ep: Episode) -> None:
+        """Persist off the control loop (npz compression would cause overruns)."""
+
+        async def _save() -> None:
+            try:
+                await asyncio.to_thread(self.store.save, ep)
+                self.broadcast({"type": "episode_saved", "episode": ep.summary()})
+            except Exception as e:  # report any storage failure to operators
+                log.exception("episode save failed")
+                self.broadcast({"type": "error", "code": "save_failed", "message": f"{ep.id}: {e}"})
+
+        t = asyncio.create_task(_save())
+        self._saves.add(t)
+        t.add_done_callback(self._saves.discard)
+
+    def _drain_finished(self) -> None:
+        while self.rt.finished:
+            self.save_episode(self.rt.finished.pop(0))
 
     # ---- loops --------------------------------------------------------------
     async def control_loop(self) -> None:
@@ -94,6 +124,7 @@ class Hub:
             async with self.lock:
                 self._watchdog()
                 self.rt.tick()
+                self._drain_finished()
                 sim_t = self.rt.adapter.data.time
             next_t += dt
             now = time.perf_counter()
@@ -126,6 +157,8 @@ class Hub:
         if self.rt.armed and self.owner is not None:
             c = self.clients.get(self.owner)
             if c is None or time.monotonic() - c.last_rx > WATCHDOG_S:
+                if self.rt.recorder is not None:
+                    self.rt.recorder.event("watchdog", sim_time=self.rt.adapter.data.time)
                 self.rt.stop()
                 self.broadcast({"type": "error", "code": "watchdog", "message": "controller silent; robot disarmed"})
 
@@ -158,7 +191,14 @@ class Hub:
                 self.rt.last_cmd_seq = -1
             if self.owner != c.id:
                 raise CommandRejected("not_owner", f"client {self.owner} has control")
+            episode: Episode | None = None
+            if isinstance(msg, PlaybackStart):
+                try:
+                    episode = await asyncio.to_thread(self.store.load, msg.episode_id)
+                except KeyError as e:
+                    raise CommandRejected("unknown_episode", str(e)) from e
             async with self.lock:
+                robot_before = (self.rt.robot.id, self.rt.scene)
                 if isinstance(msg, SelectRobot):
                     if msg.scene not in SCENES:
                         raise CommandRejected("unknown_scene", msg.scene)
@@ -178,12 +218,38 @@ class Hub:
                     self.rt.reset()
                     self.broadcast({"type": "reset_done", "seq": msg.seq})
                 elif isinstance(msg, JointTargets):
-                    if self.rt.joint_targets(msg.seq, msg.targets):
+                    if self.rt.joint_targets(msg.seq, msg.targets, msg.source):
                         c.send({"type": "warning", "code": "joint_limit_clamped", "seq": msg.seq})
                 elif isinstance(msg, CartesianTarget):
-                    self.rt.cartesian_target(msg.seq, msg.position, msg.quaternion)
+                    self.rt.cartesian_target(msg.seq, msg.position, msg.quaternion, msg.source)
                 elif isinstance(msg, Gripper):
-                    self.rt.gripper(msg.seq, msg.opening)
+                    self.rt.gripper(msg.seq, msg.opening, msg.source)
+                elif isinstance(msg, RecordStart):
+                    eid = self.rt.start_recording(msg.task, msg.notes, msg.control_mode)
+                    self.broadcast({"type": "recording_started", "episode_id": eid})
+                elif isinstance(msg, RecordStop):
+                    self.save_episode(self.rt.stop_recording(msg.outcome))
+                elif isinstance(msg, PlaybackStart):
+                    assert episode is not None
+                    self.rt.start_playback(episode, msg.mode)
+                elif isinstance(msg, PlaybackControl):
+                    pb = self.rt.playback
+                    if pb is None:
+                        raise CommandRejected("not_playing", "no playback in progress")
+                    if msg.action == "stop":
+                        self.rt.stop_playback()
+                    elif msg.action in ("pause", "resume"):
+                        pb.paused = msg.action == "pause"
+                    elif msg.t is None:
+                        raise CommandRejected("invalid_message", "seek requires t")
+                    else:
+                        try:
+                            pb.seek(msg.t)
+                        except ValueError as e:
+                            raise CommandRejected("seek_unsupported", str(e)) from e
+                if (self.rt.robot.id, self.rt.scene) != robot_before and not isinstance(msg, SelectRobot):
+                    self.broadcast({"type": "robot_loaded", "capabilities": self.rt.capabilities_dict()})
+                self._drain_finished()
         except CommandRejected as e:
             c.send({"type": "error", "code": e.code, "message": str(e), "seq": msg.seq})
 
@@ -249,6 +315,89 @@ def get_meshes(robot_id: str, scene: str) -> Response:
         media_type="application/octet-stream",
         headers={"Cache-Control": "max-age=3600"},
     )
+
+
+def _hub() -> Hub:
+    if hub is None:
+        raise HTTPException(503, "server starting")
+    return hub
+
+
+def _load_episode(episode_id: str) -> Episode:
+    try:
+        return _hub().store.load(episode_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@app.get("/api/episodes")
+def list_episodes() -> list[dict[str, Any]]:
+    return _hub().store.list()
+
+
+@app.get("/api/episodes/{episode_id}")
+def get_episode(episode_id: str) -> dict[str, Any]:
+    ep = _load_episode(episode_id)
+    return ep.meta | {"events": ep.events}
+
+
+@app.get("/api/episodes/{episode_id}/trajectory")
+def get_trajectory(episode_id: str, max_points: int = 2000) -> dict[str, Any]:
+    """Downsampled time series for visualisation (not for training; use the exports)."""
+    ep = _load_episode(episode_id)
+    a = ep.arrays
+    n = len(a["t"])
+    idx = sorted(set(range(0, n, max(1, n // max(1, max_points)))) | ({n - 1} if n else set()))
+    pick = {
+        k: a[k][idx].tolist()
+        for k in ("t", "ee_pos", "obs_q", "action_q", "obs_gripper_q", "action_gripper", "ik_status")
+    }
+    return pick | {"joints": ep.meta["arm_joints"], "robot_id": ep.meta["robot_id"], "n_samples": n}
+
+
+@app.get("/api/episodes/{episode_id}/export.json")
+def export_json(episode_id: str) -> Response:
+
+    body = json.dumps(_load_episode(episode_id).to_json(), allow_nan=False)
+    return Response(
+        body,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{episode_id}.json"'},
+    )
+
+
+@app.get("/api/episodes/{episode_id}/export.npz")
+def export_npz(episode_id: str) -> Response:
+    return Response(
+        _load_episode(episode_id).to_npz_bytes(),
+        media_type="application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{episode_id}.npz"'},
+    )
+
+
+class EpisodePatch(BaseModel):
+    outcome: Outcome | None = None
+    notes: str | None = None
+
+
+@app.patch("/api/episodes/{episode_id}")
+def patch_episode(episode_id: str, body: EpisodePatch) -> dict[str, Any]:
+    try:
+        return _hub().store.update(episode_id, body.outcome, body.notes).summary()
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+
+
+@app.delete("/api/episodes/{episode_id}")
+def delete_episode(episode_id: str) -> dict[str, str]:
+    h = _hub()
+    if h.rt.playback is not None and h.rt.playback.ep.id == episode_id:
+        raise HTTPException(409, "episode is being played back")
+    try:
+        h.store.delete(episode_id)
+    except KeyError as e:
+        raise HTTPException(404, str(e)) from e
+    return {"deleted": episode_id}
 
 
 async def _sender(c: Client) -> None:
