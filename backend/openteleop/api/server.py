@@ -40,6 +40,8 @@ from openteleop.api.protocol import (
     SelectRobot,
     SetArmed,
     Stop,
+    TaskAbort,
+    TaskStart,
     client_message,
 )
 from openteleop.recording.episode import Episode, EpisodeStore, Outcome
@@ -48,6 +50,7 @@ from openteleop.runtime.runtime import Runtime
 from openteleop.safety.limits import CommandRejected, RateLimiter, SequenceGuard
 from openteleop.simulation.geometry import mesh_blob, model_descriptor
 from openteleop.simulation.scene import SCENES, build_scene
+from openteleop.tasks.tasks import TASKS
 
 log = logging.getLogger("openteleop")
 
@@ -232,6 +235,11 @@ class Hub:
                 elif isinstance(msg, PlaybackStart):
                     assert episode is not None
                     self.rt.start_playback(episode, msg.mode)
+                elif isinstance(msg, TaskStart):
+                    eid = self.rt.start_task(msg.task_id)
+                    self.broadcast({"type": "recording_started", "episode_id": eid})
+                elif isinstance(msg, TaskAbort):
+                    self.rt.abort_task()
                 elif isinstance(msg, PlaybackControl):
                     pb = self.rt.playback
                     if pb is None:
@@ -290,6 +298,21 @@ def list_robots() -> list[dict[str, Any]]:
 @app.get("/api/scenes")
 def list_scenes() -> dict[str, str]:
     return SCENES
+
+
+@app.get("/api/tasks")
+def list_tasks() -> list[dict[str, Any]]:
+    return [
+        {
+            "id": t.id,
+            "title": t.title,
+            "description": t.description,
+            "scene": t.scene,
+            "time_limit_s": t.time_limit_s,
+            "robots": [r.id for r in ROBOTS.values() if t.available_for(r)],
+        }
+        for t in TASKS.values()
+    ]
 
 
 @lru_cache(maxsize=8)

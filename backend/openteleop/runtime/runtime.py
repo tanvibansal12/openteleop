@@ -25,6 +25,7 @@ from openteleop.recording.playback import Playback, PlaybackMode
 from openteleop.recording.recorder import Recorder
 from openteleop.robots.registry import RobotSpec, get_robot
 from openteleop.safety.limits import CommandRejected, clamp_to_limits, clamp_to_workspace, rate_limit
+from openteleop.tasks.tasks import TASKS, TaskMonitor
 
 GRIPPER_MAX_RATE = 2.0  # [1/s] normalised opening per second
 
@@ -45,11 +46,14 @@ class Runtime:
         self.playback: Playback | None = None
         # Episodes ended by the runtime itself (reset, robot switch, length cap); drained by the server.
         self.finished: list[Episode] = []
+        self.task: TaskMonitor | None = None
         self.load(robot_id, scene)
 
     # ---- lifecycle ----------------------------------------------------------
     def load(self, robot_id: str, scene: str) -> None:
         robot: RobotSpec = get_robot(robot_id)
+        self._end_task("failure", "robot_switch")
+        self.task = None
         self._end_recording("robot_switch")
         self.playback = None
         self.robot = robot
@@ -69,6 +73,8 @@ class Runtime:
 
     def reset(self) -> None:
         # A reset is a state discontinuity: it ends the episode so command replay stays valid.
+        self._end_task("failure", "reset")
+        self.task = None
         self._end_recording("reset")
         self.playback = None
         self.adapter.reset()
@@ -173,7 +179,57 @@ class Runtime:
         if self.recorder is not None:
             self.recorder.sample(self)
             if self.recorder.full(self):
+                self._end_task("failure", "max_length")
                 self._end_recording("max_length")
+        if self.task is not None and self.task.status == "running":
+            self.task.update(self)
+            if self.task.status != "running":
+                self._close_task_episode()
+
+    # ---- tasks --------------------------------------------------------------
+    def start_task(self, task_id: str) -> str:
+        """Load the task's scene (deterministic reset) and start a recording labelled with it."""
+        spec = TASKS.get(task_id)
+        if spec is None:
+            raise CommandRejected("unknown_task", f"unknown task '{task_id}'")
+        if not spec.available_for(self.robot):
+            raise CommandRejected("task_unavailable", f"{task_id} is not defined for {self.robot.id}")
+        if self.recorder is not None or self.playback is not None:
+            raise CommandRejected("busy", "stop recording / playback before starting a task")
+        self.load(self.robot.id, spec.scene)
+        monitor = TaskMonitor(spec, self)
+        eid = self.start_recording(task=spec.title, control_mode=None)
+        assert self.recorder is not None
+        self.recorder.meta |= {
+            "task_id": spec.id,
+            "task_description": spec.description,
+            "success_criteria": spec.criteria(self.robot),
+        }
+        monitor.episode_id = eid
+        self.task = monitor
+        return eid
+
+    def abort_task(self) -> None:
+        """Abort a running task (recorded as failure), or dismiss a finished one."""
+        if self.task is None:
+            raise CommandRejected("no_task", "no task active")
+        if self.task.status == "running":
+            self._end_task("failure", "aborted")
+        else:
+            self.task = None
+
+    def _end_task(self, status: str, reason: str) -> None:
+        if getattr(self, "task", None) is not None and self.task is not None and self.task.status == "running":
+            self.task.finish("success" if status == "success" else "failure", reason)
+            self._close_task_episode()
+
+    def _close_task_episode(self) -> None:
+        t = self.task
+        assert t is not None
+        if self.recorder is not None and self.recorder.id == t.episode_id:
+            self.recorder.event(f"task_{t.status}", {"reason": t.end_reason}, sim_time=self.adapter.data.time)
+            self.finished.append(self.recorder.finish(t.status, t.end_reason or "task"))
+            self.recorder = None
 
     # ---- recording ----------------------------------------------------------
     def start_recording(self, task: str = "", notes: str = "", control_mode: str | None = None) -> str:
@@ -187,6 +243,9 @@ class Runtime:
     def stop_recording(self, outcome: str = "unlabeled") -> Episode:
         if self.recorder is None:
             raise CommandRejected("not_recording", "no recording in progress")
+        if self.task is not None and self.task.status == "running":
+            # The verdict of a task attempt is decided by its success check, never hand-labelled.
+            raise CommandRejected("task_active", "abort the task instead; its outcome is evaluated automatically")
         ep = self.recorder.finish(outcome, "operator")
         self.recorder = None
         return ep
@@ -307,5 +366,6 @@ class Runtime:
             if self.recorder is None
             else {"episode_id": self.recorder.id, "duration": self.recorder.elapsed(self)},
             "playback": None if self.playback is None else self.playback.status(),
+            "task": None if self.task is None else self.task.status_dict(),
             "bodies": np.round(self.adapter.body_poses(), 6).ravel().tolist(),
         }

@@ -17,6 +17,7 @@ from openteleop.robots.registry import RobotSpec
 SCENES = {
     "empty": "Robot only, on a ground plane.",
     "cubes": "Three graspable cubes in front of the robot.",
+    "pick_place": "Three graspable cubes and a marked target zone.",
 }
 
 CUBE_COLORS = ((0.85, 0.25, 0.2, 1.0), (0.2, 0.55, 0.85, 1.0), (0.95, 0.75, 0.2, 1.0))
@@ -51,7 +52,23 @@ def build_scene(robot: RobotSpec, scene: str = "cubes", seed: int = 0) -> BuiltS
     world.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0.0, 0.0, 0.05], rgba=[0.5, 0.5, 0.5, 1.0])
 
     objects: list[str] = []
-    if scene == "cubes":
+    if scene == "pick_place":
+        if robot.place_zone is None:
+            raise ValueError(f"{robot.id} defines no place_zone")
+        (zx, zy), zh = robot.place_zone
+        # Visual-only marker (no collision): 1 mm thick, just above the floor.
+        world.add_geom(
+            name="place_zone",
+            type=mujoco.mjtGeom.mjGEOM_BOX,
+            pos=[zx, zy, 0.0005],
+            size=[zh, zh, 0.0005],
+            rgba=[0.34, 0.67, 0.35, 0.45],
+            contype=0,
+            conaffinity=0,
+            group=1,
+        )
+
+    if scene in ("cubes", "pick_place"):
         rng = np.random.default_rng(seed)
         (x0, x1), (y0, y1) = robot.object_region
         h = robot.cube_half_size

@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-PROTOCOL_VERSION = "0.2"
+PROTOCOL_VERSION = "0.3"
 
 
 class _Msg(BaseModel):
@@ -112,6 +112,15 @@ class PlaybackControl(_Msg):
     t: float | None = Field(default=None, ge=0.0, allow_inf_nan=False)  # seek time [s]
 
 
+class TaskStart(_Msg):
+    type: Literal["task_start"]
+    task_id: str = Field(max_length=64)
+
+
+class TaskAbort(_Msg):
+    type: Literal["task_abort"]  # aborts a running task (failure) or dismisses a finished one
+
+
 ClientMessage = Annotated[
     Hello
     | Ping
@@ -125,7 +134,9 @@ ClientMessage = Annotated[
     | RecordStart
     | RecordStop
     | PlaybackStart
-    | PlaybackControl,
+    | PlaybackControl
+    | TaskStart
+    | TaskAbort,
     Field(discriminator="type"),
 ]
 client_message = TypeAdapter(ClientMessage)

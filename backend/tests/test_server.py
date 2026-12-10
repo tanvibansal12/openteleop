@@ -25,8 +25,8 @@ def test_model_endpoints() -> None:
 def test_ws_control_roundtrip_and_stale_rejection() -> None:
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         welcome = _recv_until(ws, "welcome")
-        assert welcome["protocol"] == "0.2"
-        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.2"})
+        assert welcome["protocol"] == "0.3"
+        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.3"})
         ws.send_json({"type": "set_armed", "seq": 1, "armed": True})
         ws.send_json({"type": "joint_targets", "seq": 2, "targets": {"shoulder_pan": 0.3}})
         st = _recv_until(ws, "state")
@@ -119,3 +119,26 @@ def test_record_playback_export_over_api(tmp_path, monkeypatch) -> None:  # type
         assert c.delete(f"/api/episodes/{eid}").status_code == 200
         assert c.get(f"/api/episodes/{eid}").status_code == 404
         assert c.get("/api/episodes/..%2F..%2Fetc").status_code == 404
+
+
+def test_task_flow_over_api(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from openteleop.api import server
+
+    monkeypatch.setattr(server, "DATA_DIR", tmp_path)
+    with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+        tasks = c.get("/api/tasks").json()
+        assert tasks[0]["id"] == "pick_place_red" and set(tasks[0]["robots"]) == {"so101", "franka_panda"}
+        ws.send_json({"type": "task_start", "seq": 1, "task_id": "pick_place_red"})
+        loaded = _recv_until(ws, "robot_loaded")
+        assert loaded["capabilities"]["scene"] == "pick_place"
+        st = _recv_until(ws, "state")
+        while st["task"] is None:
+            st = _recv_until(ws, "state")
+        assert st["task"]["status"] == "running" and st["recording"]["episode_id"] == st["task"]["episode_id"]
+        model = c.get("/api/robots/so101/scenes/pick_place/model").json()
+        assert any(g["name"] == "place_zone" and not g["collides"] for g in model["geoms"])
+        ws.send_json({"type": "task_abort", "seq": 2})
+        saved = _recv_until(ws, "episode_saved")["episode"]
+        assert saved["outcome"] == "failure" and saved["task"].startswith("Place the red cube")
+        ws.send_json({"type": "task_start", "seq": 3, "task_id": "nope"})
+        assert _recv_until(ws, "error")["code"] == "unknown_task"

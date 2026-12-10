@@ -76,6 +76,9 @@ class RobotSpec:
     # Model the vendor controller's gravity compensation (MuJoCo body `gravcomp`). Only
     # true when the real robot's own low-level controller compensates gravity.
     gravity_compensation: bool = False
+    # Pick-and-place target zone on the work surface: ((x, y) centre [m], half-width [m]).
+    # Must be IK-reachable at cube height; None disables place tasks for this robot.
+    place_zone: tuple[tuple[float, float], float] | None = None
     notes: tuple[str, ...] = field(default_factory=tuple)
 
 
@@ -102,6 +105,7 @@ SO101 = RobotSpec(
     workspace_max=(0.45, 0.45, 0.45),
     object_region=((0.18, 0.26), (-0.08, 0.08)),
     cube_half_size=0.0125,
+    place_zone=((0.20, 0.14), 0.035),
     notes=("Orientation is not independently controllable (5-DoF arm).",),
 )
 
@@ -131,6 +135,7 @@ FRANKA = RobotSpec(
     workspace_max=(0.85, 0.85, 1.1),
     object_region=((0.45, 0.6), (-0.15, 0.15)),
     cube_half_size=0.025,
+    place_zone=((0.45, 0.30), 0.06),
     # libfranka joint position/impedance control runs on top of the robot's internal
     # gravity compensation; Menagerie's PD actuators do not include it.
     gravity_compensation=True,
