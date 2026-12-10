@@ -4,7 +4,7 @@ Browser-native robot teleoperation on top of a real physics simulation. Pick a r
 effector in a 3D workspace, and drive a MuJoCo-simulated arm to pick up objects. No VR, gloves or
 hardware required.
 
-**Status: early prototype (milestones 1–3 of [docs/ROADMAP.md](docs/ROADMAP.md)).** Simulation
+**Status: early prototype (milestones 1–3 and 6 of [docs/ROADMAP.md](docs/ROADMAP.md)).** Simulation
 only. There is **no hardware support yet**; nothing here has been run on a physical robot.
 
 What works today (all verified by tests and/or in the browser):
@@ -16,6 +16,9 @@ What works today (all verified by tests and/or in the browser):
 * Joint sliders (generated from the robot description), gripper control, Cartesian jog, keyboard.
 * Physics: grasp, lift and carry cubes (automated test on both robots).
 * Safety layer: arming, stop, joint/workspace/velocity limits, stale-command rejection, watchdog.
+* Recording at 100 Hz (actions, joint/EE/object state, contact forces, events, outcome labels),
+  kinematic state replay, bit-exact physics command replay with measured divergence, JSON/NPZ
+  export. See [docs/EPISODES.md](docs/EPISODES.md).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [packages/protocol/PROTOCOL.md](packages/protocol/PROTOCOL.md).
@@ -40,16 +43,20 @@ Open http://127.0.0.1:5173.
 3. `G` toggles the gripper; `W/S A/D Q/E` jog ±x/±y/±z by 5 mm; `Space` = STOP; `R` toggles
    rotate mode on the Panda gizmo.
 4. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
+5. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an
+   episode to plot it and draw its end-effector path; **▶ state** / **▶ cmd** replay it;
+   **JSON** / **NPZ** export it. Episodes are stored in `data/episodes/`.
 
 ## Verify
 
 ```bash
-./scripts/check.sh     # ruff, mypy --strict, pytest (46 tests), tsc, oxlint, vite build
+./scripts/check.sh     # ruff, mypy --strict, pytest (63 tests), tsc, oxlint, vite build
 ```
 
 Key tests: `backend/tests/test_ik.py` (FK∘IK round trip, unreachable reporting),
 `test_runtime.py` (limits, arming, determinism, physics tracking), `test_server.py` (WebSocket,
-stale commands, disconnect → disarm), `test_pick.py` (grasp/lift/carry through the teleop API).
+stale commands, disconnect → disarm), `test_pick.py` (grasp/lift/carry through the teleop API), `test_recording.py` (episode
+consistency, bit-exact command replay, state restore, store safety).
 
 ## License
 

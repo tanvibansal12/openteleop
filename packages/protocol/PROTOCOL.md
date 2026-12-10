@@ -1,4 +1,7 @@
-# OpenTeleop WebSocket protocol — v0.1
+# OpenTeleop WebSocket protocol — v0.2
+
+v0.2 (additive over 0.1): recording/playback messages, optional `source` on motion commands,
+`recording`/`playback` in `state`.
 
 Transport: JSON text frames on `ws://<host>/ws`. Authoritative schema:
 `backend/openteleop/api/protocol.py` (pydantic). TypeScript mirror:
@@ -15,11 +18,17 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 | `ping` | `client_time` (ms, client clock) | echoed in `pong` |
 | `select_robot` | `robot_id`, `scene` | reloads the simulation |
 | `set_armed` | `armed` | arming re-initialises goals from measured state |
-| `joint_targets` | `targets: {joint: value}` | rad or m; clamped to limits (`warning: joint_limit_clamped`) |
-| `cartesian_target` | `frame: "world"`, `position[3]`, `quaternion[4] \| null` | quaternion ignored for position-IK robots |
-| `gripper` | `opening ∈ [0,1]` | 0 = closed |
+| `joint_targets` | `targets: {joint: value}`, `source?` | rad or m; clamped to limits (`warning: joint_limit_clamped`) |
+| `cartesian_target` | `frame: "world"`, `position[3]`, `quaternion[4] \| null`, `source?` | quaternion ignored for position-IK robots |
+| `gripper` | `opening ∈ [0,1]`, `source?` | 0 = closed |
 | `reset` | — | deterministic initial state |
-| `stop` | — | disarm + hold measured configuration |
+| `stop` | — | disarm + hold measured configuration (or exit replay) |
+| `record_start` | `task`, `notes`, `control_mode?` | starts an episode |
+| `record_stop` | `outcome: success\|failure\|unlabeled` | ends and saves the episode |
+| `playback_start` | `episode_id`, `mode: state\|command` | loads the episode's robot/scene if needed |
+| `playback_control` | `action: pause\|resume\|stop\|seek`, `t?` | seek: state mode only |
+
+`source` is an input-device tag (`^[a-z0-9_]+$`, ≤ 32 chars) recorded with the action.
 
 Motion commands (`joint_targets`, `cartesian_target`, `gripper`) require the robot to be armed
 and the sender to be the controlling client (first client to send a command; released on
@@ -31,11 +40,13 @@ disconnect).
 |---|---|
 | `welcome` | `protocol`, `client_id`, `capabilities` |
 | `robot_loaded` | `capabilities` |
-| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
+| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
 | `pong` | `seq`, `client_time`, `server_time` |
 | `reset_done` | `seq` |
+| `recording_started` | `episode_id` |
+| `episode_saved` | `episode` (summary) |
 | `warning` | `code`, `seq` |
-| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog` |
+| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed` |
 
 `last_cmd_seq` is the seq of the last motion command applied by the runtime for the current
 controlling client; the frontend uses it to measure command→state latency.
@@ -45,6 +56,7 @@ controlling client; the frontend uses it to measure command→state latency.
 * `GET /api/robots` — registry summary.
 * `GET /api/scenes`
 * `GET /api/robots/{id}/scenes/{scene}/model` — bodies, geoms (body-relative pose, rgba, group), mesh table.
+* Episodes: `GET /api/episodes`, `GET/PATCH/DELETE /api/episodes/{id}`, `GET /api/episodes/{id}/trajectory`, `GET /api/episodes/{id}/export.json`, `GET /api/episodes/{id}/export.npz` — see [docs/EPISODES.md](../../docs/EPISODES.md).
 * `GET /api/robots/{id}/scenes/{scene}/meshes.bin` — `float32[vert_floats]` then `uint32[face_ints]`, little endian.
 
 ## Versioning

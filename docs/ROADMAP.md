@@ -53,13 +53,25 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
 - ☐ Gamepad (browser Gamepad API) through the same intent pipeline.
 - ☐ Velocity-mode intents for continuous inputs (makes the watchdog meaningful for streaming).
 
-## M6 — Data infrastructure
+## M6 — Data infrastructure ✅ (except task engine)
 
-- ☐ Episode recording: synchronised commanded actions + measured state + object poses + contacts,
-  control mode, operator interventions, outcome. Record failures too.
-- ☐ Playback in two explicitly distinguished modes: re-execute commands vs. replay recorded states.
-- ☐ Export: JSON/NPZ; path to LeRobot dataset format. No claims of policy-training suitability
-  without validation.
+See [EPISODES.md](EPISODES.md).
+
+- ✅ Episode recording at control rate (100 Hz): commanded actions (setpoint, goal, raw ctrl,
+  gripper), measured joints, EE pose, object poses, per-object contact force, IK status, input
+  source, arm state; events for arm/disarm/stop/watchdog; outcome label; failures kept.
+  *`test_episode_is_consistent` (real pick on both robots: cube lifted, contact force recorded).*
+- ✅ Episode boundaries on reset / robot switch / 600 s cap. *`test_reset_and_switch_end_recording`.*
+- ✅ Two distinguished replay modes: kinematic state replay (seekable) and physics command
+  re-execution with measured divergence. *Command replay is bit-exact (Δq = 0) on the same build:
+  `test_command_replay_reproduces_trajectory`, and verified in the UI after a server restart.*
+- ✅ Replay blocks motion and arming; exiting restores the live sim exactly.
+  *`test_state_replay_and_restore`.*
+- ✅ Episode list, outcome relabel, delete (with confirmation), EE path in 3D, joint plot
+  (measured vs commanded) with playhead.
+- ✅ Export: strict JSON (non-finite → null) and NPZ. *`test_record_playback_export_over_api`.*
+- ☐ LeRobot dataset conversion (mapping documented; units conversion needs hardware validation).
+- ☐ Camera observations (needs offscreen rendering).
 - ☐ Simple local task (pick cube → target zone) with deterministic success check.
 
 ## M7 — Release
@@ -76,3 +88,6 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   will resist physically, but the IK does not plan around them).
 - SO-101 orientation is not commandable (5 DoF); the drag controls position only.
 - Telemetry is JSON; fine for localhost, not tuned for remote operation.
+- Episode saves run in a worker thread; a very long episode (minutes) takes a moment to compress
+  and appears in the list when done.
+- The bottom panel is cramped below ~1000 px window width.

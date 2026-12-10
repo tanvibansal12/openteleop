@@ -4,11 +4,14 @@ import { Connection } from './connection'
 import { useTeleop } from '../stores/teleop'
 import { snapTargetToEe } from '../controls/targetActions'
 import type { RobotSummary } from './protocol'
+import { refreshEpisodes } from '../recording/api'
 
 export function useBackend(): void {
   useEffect(() => {
     const store = useTeleop.getState()
     let needTargetInit = true
+    let wasPlaying = false
+    refreshEpisodes()
     fetch('/api/robots')
       .then((r) => r.json() as Promise<RobotSummary[]>)
       .then((robots) => store.set({ robots }))
@@ -40,6 +43,9 @@ export function useBackend(): void {
           case 'state':
             if (s.caps && m.robot_id !== s.caps.robot_id) return
             s.set({ state: m })
+            // Leaving replay restores the live sim: re-anchor the operator target on the real EE.
+            if (wasPlaying && !m.playback) needTargetInit = true
+            wasPlaying = m.playback !== null
             if (needTargetInit) {
               needTargetInit = false
               snapTargetToEe()
@@ -48,6 +54,13 @@ export function useBackend(): void {
           case 'error':
             s.pushLog('error', `${m.code}: ${m.message}`)
             if (m.code === 'watchdog') needTargetInit = true
+            break
+          case 'recording_started':
+            s.pushLog('info', `recording ${m.episode_id}`)
+            break
+          case 'episode_saved':
+            s.pushLog('info', `saved ${m.episode.id} (${m.episode.duration_s.toFixed(1)} s, ${m.episode.outcome})`)
+            refreshEpisodes()
             break
           case 'warning':
             s.pushLog('warn', m.code)

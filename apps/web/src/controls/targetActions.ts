@@ -1,6 +1,6 @@
 import { useTeleop } from '../stores/teleop'
 import { streamTarget } from '../workspace/targetSender'
-import type { QuatWXYZ, Vec3 } from '../networking/protocol'
+import type { InputSource, QuatWXYZ, Vec3 } from '../networking/protocol'
 
 /** Re-initialise the operator target at the *measured* end-effector pose. */
 export function snapTargetToEe(): void {
@@ -9,11 +9,11 @@ export function snapTargetToEe(): void {
 }
 
 /** Translate the target by `delta` metres along world `axis` and stream it. */
-export function jog(axis: number, delta: number): void {
+export function jog(axis: number, delta: number, source: InputSource = 'jog'): void {
   const s = useTeleop.getState()
   if (!s.target || !s.state?.armed) return
   const p = [...s.target.pos] as Vec3
   p[axis] += delta
   s.setTarget(p, s.target.quat, true)
-  streamTarget()
+  streamTarget(source)
 }

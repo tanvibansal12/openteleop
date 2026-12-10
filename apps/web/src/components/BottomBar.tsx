@@ -1,4 +1,8 @@
 import { useTeleop } from '../stores/teleop'
+import { RecordingControls } from '../recording/RecordingControls'
+import { EpisodeList } from '../recording/EpisodeList'
+import { PlaybackBar } from '../recording/PlaybackBar'
+import { TrajectoryPlot } from '../recording/TrajectoryPlot'
 
 export function BottomBar() {
   const log = useTeleop((s) => s.log)
@@ -13,14 +17,21 @@ export function BottomBar() {
         <span>contacts {st?.contacts ?? '—'}</span>
         <span>overruns {st?.control_overruns ?? '—'}</span>
         <span>owner {st?.owner ?? '—'}</span>
-        <span className="dim">recording: not yet implemented (milestone 5)</span>
       </div>
-      <div className="log mono">
-        {log.slice(-40).reverse().map((l, i) => (
-          <div key={`${l.t}-${i}`} className={l.level}>
-            <span className="dim">{new Date(l.t).toLocaleTimeString()}</span> {l.text}
+      <PlaybackBar />
+      <div className="bottom-grid">
+        <RecordingControls />
+        <EpisodeList />
+        <div className="bottom-right">
+          <TrajectoryPlot />
+          <div className="log mono">
+            {log.slice(-40).reverse().map((l, i) => (
+              <div key={`${l.t}-${i}`} className={l.level}>
+                <span className="dim">{new Date(l.t).toLocaleTimeString()}</span> {l.text}
+              </div>
+            ))}
           </div>
-        ))}
+        </div>
       </div>
     </footer>
   )

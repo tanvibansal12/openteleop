@@ -9,9 +9,9 @@ export function GripperPanel() {
   const gq = useTeleop((s) => s.state?.gripper.q)
   const armed = useTeleop((s) => s.state?.armed ?? false)
   const [drag, setDrag] = useState<number | null>(null)
-  const send = useMemo(() => throttle((v: number) => useTeleop.getState().send({ type: 'gripper', opening: v }), 25), [])
+  const send = useMemo(() => throttle((v: number) => useTeleop.getState().send({ type: 'gripper', opening: v, source: 'gripper_ui' }), 25), [])
   if (!caps?.gripper) return null
-  const set = (v: number) => useTeleop.getState().send({ type: 'gripper', opening: v })
+  const set = (v: number) => useTeleop.getState().send({ type: 'gripper', opening: v, source: 'gripper_ui' })
   return (
     <section className="panel">
       <header>

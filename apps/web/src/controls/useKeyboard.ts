@@ -20,9 +20,9 @@ export function useKeyboard(): void {
       if (!s.state?.armed) return
       if (k in KEYMAP) {
         const [axis, sign] = KEYMAP[k]
-        jog(axis, sign * STEP_M)
+        jog(axis, sign * STEP_M, 'keyboard')
       } else if (k === 'g' && !e.repeat) {
-        s.send({ type: 'gripper', opening: s.state.gripper.goal > 0.5 ? 0 : 1 })
+        s.send({ type: 'gripper', opening: s.state.gripper.goal > 0.5 ? 0 : 1, source: 'keyboard' })
       }
     }
     window.addEventListener('keydown', onKey)

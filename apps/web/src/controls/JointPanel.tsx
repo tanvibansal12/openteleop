@@ -11,7 +11,7 @@ function JointRow({ j, idx }: { j: JointInfo; idx: number }) {
   const armed = useTeleop((s) => s.state?.armed ?? false)
   const [drag, setDrag] = useState<number | null>(null)
   const send = useMemo(
-    () => throttle((v: number) => useTeleop.getState().send({ type: 'joint_targets', targets: { [j.name]: v } }), 25),
+    () => throttle((v: number) => useTeleop.getState().send({ type: 'joint_targets', targets: { [j.name]: v }, source: 'joint_slider' }), 25),
     [j.name],
   )
   const span = j.upper - j.lower
@@ -68,6 +68,7 @@ export function JointPanel() {
             useTeleop.getState().send({
               type: 'joint_targets',
               targets: Object.fromEntries(caps.joints.map((j, i) => [j.name, caps.home[i]])),
+              source: 'joint_home',
             })
           }
         >

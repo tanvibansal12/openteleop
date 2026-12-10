@@ -1,6 +1,6 @@
 // OpenTeleop wire protocol v0.1 — mirrors backend/openteleop/api/protocol.py.
 // SI units. World frame: +Z up, right-handed. Quaternions are (w, x, y, z).
-export const PROTOCOL_VERSION = '0.1'
+export const PROTOCOL_VERSION = '0.2'
 
 export type Vec3 = [number, number, number]
 export type QuatWXYZ = [number, number, number, number]
@@ -49,6 +49,47 @@ export interface IkInfo {
   target_quat: QuatWXYZ | null
 }
 
+export type Outcome = 'success' | 'failure' | 'unlabeled'
+export type PlaybackMode = 'state' | 'command'
+
+export interface PlaybackStatus {
+  episode_id: string
+  mode: PlaybackMode
+  t: number
+  duration: number
+  index: number
+  paused: boolean
+  done: boolean
+  max_q_divergence: number | null
+  max_object_divergence: number | null
+}
+
+export interface EpisodeSummary {
+  id: string
+  robot_id: string
+  scene: string
+  created: string
+  duration_s: number
+  n_samples: number
+  outcome: Outcome
+  task: string
+  notes: string
+  n_events: number
+}
+
+export interface Trajectory {
+  t: number[]
+  ee_pos: Vec3[]
+  obs_q: number[][]
+  action_q: number[][]
+  obs_gripper_q: number[][]
+  action_gripper: number[]
+  ik_status: number[]
+  joints: string[]
+  robot_id: string
+  n_samples: number
+}
+
 export interface StateMsg {
   type: 'state'
   seq: number
@@ -68,6 +109,8 @@ export interface StateMsg {
   ee: { pos: Vec3; quat: QuatWXYZ }
   ik: IkInfo | null
   contacts: number
+  recording: { episode_id: string; duration: number } | null
+  playback: PlaybackStatus | null
   bodies: number[] // nbody * 7: px py pz qw qx qy qz
 }
 
@@ -78,16 +121,25 @@ export type ServerMsg =
   | { type: 'pong'; seq: number; client_time: number; server_time: number }
   | { type: 'error'; code: string; message: string; seq?: number }
   | { type: 'warning'; code: string; seq?: number }
+  | { type: 'recording_started'; episode_id: string }
+  | { type: 'episode_saved'; episode: EpisodeSummary }
   | StateMsg
+
+/** Input-device tag recorded with each action (server pattern: ^[a-z0-9_]+$). */
+export type InputSource = 'gizmo' | 'ee_drag' | 'keyboard' | 'jog' | 'joint_slider' | 'joint_home' | 'gripper_ui'
 
 export type ClientCommand =
   | { type: 'hello'; protocol: string }
   | { type: 'ping'; client_time: number }
   | { type: 'select_robot'; robot_id: string; scene: string }
   | { type: 'set_armed'; armed: boolean }
-  | { type: 'joint_targets'; targets: Record<string, number> }
-  | { type: 'cartesian_target'; frame: 'world'; position: Vec3; quaternion: QuatWXYZ | null }
-  | { type: 'gripper'; opening: number }
+  | { type: 'joint_targets'; targets: Record<string, number>; source?: InputSource }
+  | { type: 'cartesian_target'; frame: 'world'; position: Vec3; quaternion: QuatWXYZ | null; source?: InputSource }
+  | { type: 'gripper'; opening: number; source?: InputSource }
+  | { type: 'record_start'; task: string; notes: string; control_mode: string | null }
+  | { type: 'record_stop'; outcome: Outcome }
+  | { type: 'playback_start'; episode_id: string; mode: PlaybackMode }
+  | { type: 'playback_control'; action: 'pause' | 'resume' | 'stop' | 'seek'; t?: number }
   | { type: 'reset' }
   | { type: 'stop' }
 

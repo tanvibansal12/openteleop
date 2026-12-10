@@ -35,7 +35,7 @@ export function TargetGizmo({ rotate }: { rotate: boolean }) {
     const pos: Vec3 = [o.position.x, o.position.y, o.position.z]
     const quat: QuatWXYZ = [o.quaternion.w, o.quaternion.x, o.quaternion.y, o.quaternion.z]
     useTeleop.getState().setTarget(pos, quat, false)
-    streamTarget()
+    streamTarget('gizmo')
   }
 
   const tmp = useMemo(() => [0, 0, 0, 0, 0, 0], [])

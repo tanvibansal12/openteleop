@@ -1,7 +1,7 @@
 # OpenTeleop — Architecture
 
-Status: milestone 1 (interactive workspace) and milestone 2 (IK + direct manipulation) implemented
-on top of a MuJoCo backend. See [ROADMAP.md](ROADMAP.md) for what is and is not done.
+Status: milestones 1–3 (workspace, IK + direct manipulation, physics runtime) and 6 (recording,
+replay, export; see [EPISODES.md](EPISODES.md)) implemented on top of a MuJoCo backend. See [ROADMAP.md](ROADMAP.md) for what is and is not done.
 
 ## 1. Data flow
 
@@ -46,6 +46,8 @@ unreachable targets are visible rather than hidden.
 | Panda uses MuJoCo body `gravcomp`; SO-101 does not. | The Franka controller compensates gravity internally (libfranka commands run on top of it); Menagerie's PD actuators do not. STS3215 hobby servos have no gravity compensation, so SO-101 shows realistic sag. Measured Panda steady-state error went from ~9 mm to 0.01 mm. Declared per robot in the registry (`gravity_compensation`). |
 | Python **3.12** venv, not the system 3.15. | MuJoCo wheels are not published for 3.15 yet (`requires-python >=3.11,<3.14`). |
 | asyncio control loop (single process, single lock). | MuJoCo steps for these models take tens of µs; IK ≈0.1 ms. A thread/process split adds complexity without measured need. Overruns are counted and exposed (`control_overruns`); loading a new robot currently causes one. |
+| Episodes record **full MuJoCo state + raw ctrl + the initial integration state** (`mj_getState`), in addition to the semantic arrays. | Enables two honest replay modes: exact kinematic state replay, and physics re-execution from the identical initial state whose divergence is measured rather than assumed. Costs ~300 kB per 15 s compressed. |
+| Recording is sampled inside `Runtime.tick()`, saving runs in a worker thread. | Observation and action are synchronised by construction (same tick); npz compression never blocks the 100 Hz loop. |
 | JSON telemetry. | ~1–2 kB/msg at 30 Hz is negligible on localhost. Switch to binary (e.g. msgpack / flat float32) when camera streams or many clients appear. |
 
 ## 3. Conventions
@@ -126,16 +128,20 @@ backend/openteleop/
   kinematics/   ik.py (DLS IK, FK)
   robots/       registry.py (RobotSpec entries)
   runtime/      runtime.py (intent → validated setpoints → adapter)
+  recording/    episode.py (format + store), recorder.py, playback.py (state / command)
   safety/       limits.py (pure validation/limiting functions)
   simulation/   scene.py (MjSpec composition), geometry.py (compiled-model export)
-backend/tests/  ik, safety, protocol, runtime, server (WebSocket), pick (physics end-to-end)
+backend/tests/  ik, safety, protocol, runtime, server (WebSocket + REST), pick (physics end-to-end),
+                recording (consistency, bit-exact command replay, restore, store)
 apps/web/src/
   networking/   protocol.ts (types), connection.ts (WS, reconnect, latency), useBackend.ts
   stores/       teleop.ts (zustand)
   robots/       modelLoader.ts (MjModel geometry → Three.js)
   workspace/    Viewport, RobotModel, TargetGizmo, EeFrame, WorkspaceBox
   controls/     JointPanel, GripperPanel, CartesianPanel, IkPanel, keyboard
+  recording/    RecordingControls, EpisodeList, PlaybackBar, TrajectoryPlot, api.ts
   components/   TopBar, LeftSidebar, RightSidebar, BottomBar
 packages/protocol/PROTOCOL.md
 robots/_vendor/  fetched MuJoCo Menagerie files (git-ignored; pinned commit)
+data/episodes/   recorded episodes (git-ignored)
 ```

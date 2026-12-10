@@ -8,6 +8,7 @@ import { TargetGizmo } from './TargetGizmo'
 import { EeFrame } from './EeFrame'
 import { WorkspaceBox } from './WorkspaceBox'
 import { streamTarget } from './targetSender'
+import { EpisodePath } from './EpisodePath'
 import { useTeleop } from '../stores/teleop'
 
 // MuJoCo convention: +Z up. Must be set before any camera/control is created.
@@ -52,7 +53,7 @@ function useEeDrag() {
         const s = useTeleop.getState()
         if (!s.target) return
         s.setTarget([p.x, p.y, p.z], s.target.quat, true)
-        streamTarget()
+        streamTarget('ee_drag')
       }
       const up = () => {
         window.removeEventListener('pointermove', move)
@@ -73,6 +74,7 @@ function Scene({ rotate }: { rotate: boolean }) {
   const mode = useTeleop((s) => s.mode)
   const onEeDown = useEeDrag()
   const eeDragging = useTeleop((s) => s.eeDragging)
+  const replaying = useTeleop((s) => s.state?.playback != null)
   const { camera } = useThree()
   // Frame the camera from the robot's declared workspace (no per-robot constants).
   const reach = caps ? caps.workspace.max[0] : 0.5
@@ -95,7 +97,8 @@ function Scene({ rotate }: { rotate: boolean }) {
       <Ground />
       <RobotModel onEePointerDown={onEeDown} />
       <EeFrame size={0.12 * scale} />
-      {mode !== 'joint' && <TargetGizmo rotate={rotate} />}
+      <EpisodePath />
+      {mode !== 'joint' && !replaying && <TargetGizmo rotate={rotate} />}
       {mode !== 'joint' && <WorkspaceBox />}
       <OrbitControls ref={orbit} makeDefault enableDamping={false} enabled={!eeDragging} />
       <GizmoHelper alignment="bottom-right" margin={[56, 56]}>
@@ -110,6 +113,7 @@ export function Viewport() {
   const caps = useTeleop((s) => s.caps)
   const armed = useTeleop((s) => s.state?.armed ?? false)
   const mode = useTeleop((s) => s.mode)
+  const playback = useTeleop((s) => s.state?.playback ?? null)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return
@@ -124,8 +128,9 @@ export function Viewport() {
         <Scene rotate={rotate} />
       </Canvas>
       <div className="viewport-hud">
-        {mode === 'direct' && !armed && <span className="hud-warn">Disarmed — arm to move the target</span>}
-        {mode === 'direct' && armed && (
+        {playback && <span className="hud-replay">Replaying {playback.episode_id} ({playback.mode}) — not live; exit replay to control</span>}
+        {!playback && mode === 'direct' && !armed && <span className="hud-warn">Disarmed — arm to move the target</span>}
+        {!playback && mode === 'direct' && armed && (
           <span>
             Drag the gripper or gizmo ·{' '}
             {caps?.ik_mode === 'pose' ? <>gizmo: <b>{rotate ? 'rotate' : 'translate'}</b> (R)</> : 'position-only IK (5-DoF)'}

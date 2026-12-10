@@ -10,6 +10,8 @@ export function TopBar() {
   const rtt = useTeleop((s) => s.rttMs)
   const lat = useTeleop((s) => s.cmdLatencyMs)
   const send = useTeleop((s) => s.send)
+  const rec = useTeleop((s) => s.state?.recording ?? null)
+  const replay = useTeleop((s) => s.state?.playback ?? null)
   return (
     <div className="topbar">
       <span className="brand">OpenTeleop</span>
@@ -22,10 +24,12 @@ export function TopBar() {
       <span className="metric mono" title="Command sent → first state reflecting it (includes ≤33 ms telemetry period + 10 ms control tick), EWMA">
         cmd→state {lat === null ? '—' : `${lat.toFixed(0)} ms`}
       </span>
+      {rec && <span className="pill rec"><i />REC {rec.duration.toFixed(0)} s</span>}
+      {replay && <span className="pill replay"><i />REPLAY · {replay.mode}</span>}
       <span className="grow" />
       <button
         className={`btn ${armed ? 'armed' : ''}`}
-        disabled={status !== 'open'}
+        disabled={status !== 'open' || replay !== null}
         onClick={() => {
           send({ type: 'set_armed', armed: !armed })
           if (!armed) snapTargetToEe()
