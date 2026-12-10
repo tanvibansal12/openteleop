@@ -1,21 +1,28 @@
 import { useMemo, useState } from 'react'
 import { useTeleop } from '../stores/teleop'
 import { throttle } from './format'
+import { gripperOffset, useSelectedArm } from './arms'
 
 export function GripperPanel() {
   const caps = useTeleop((s) => s.caps)
-  const goal = useTeleop((s) => s.state?.gripper.goal ?? 0)
-  const cmd = useTeleop((s) => s.state?.gripper.cmd ?? 0)
+  const { arm, index } = useSelectedArm()
+  const goal = useTeleop((s) => s.state?.gripper.goal[index] ?? 0)
+  const cmd = useTeleop((s) => s.state?.gripper.cmd[index] ?? 0)
   const gq = useTeleop((s) => s.state?.gripper.q)
   const armed = useTeleop((s) => s.state?.armed ?? false)
   const [drag, setDrag] = useState<number | null>(null)
-  const send = useMemo(() => throttle((v: number) => useTeleop.getState().send({ type: 'gripper', opening: v, source: 'gripper_ui' }), 25), [])
-  if (!caps?.gripper) return null
-  const set = (v: number) => useTeleop.getState().send({ type: 'gripper', opening: v, source: 'gripper_ui' })
+  const armId = arm?.id
+  const send = useMemo(
+    () => throttle((v: number) => useTeleop.getState().send({ type: 'gripper', opening: v, source: 'gripper_ui', arm: armId }), 25),
+    [armId],
+  )
+  if (!caps || !arm?.gripper) return null
+  const set = (v: number) => useTeleop.getState().send({ type: 'gripper', opening: v, source: 'gripper_ui', arm: arm.id })
+  const off = gripperOffset(caps, index)
   return (
     <section className="panel">
       <header>
-        Gripper
+        Gripper {caps.arms.length > 1 && <span className="dim">{arm.id}</span>}
         <span className="btn-group">
           <button className="btn-xs" disabled={!armed} onClick={() => set(1)}>Open</button>
           <button className="btn-xs" disabled={!armed} onClick={() => set(0)}>Close</button>
@@ -28,10 +35,10 @@ export function GripperPanel() {
         onPointerUp={() => setDrag(null)}
       />
       <div className="kv"><span>commanded (rate-limited)</span><span className="mono">{(cmd * 100).toFixed(0)}%</span></div>
-      {caps.gripper.joints.map((n, i) => (
-        <div className="kv" key={n}><span className="mono">{n}</span><span className="mono">{gq ? gq[i].toFixed(4) : '—'}</span></div>
+      {arm.gripper.joints.map((n, i) => (
+        <div className="kv" key={n}><span className="mono">{n}</span><span className="mono">{gq ? gq[off + i].toFixed(4) : '—'}</span></div>
       ))}
-      <div className="hint">Keys: <kbd>G</kbd> toggle open/close</div>
+      <div className="hint">Keys: <kbd>G</kbd> toggle open/close{caps.arms.length > 1 ? ' (selected arm)' : ''}</div>
     </section>
   )
 }

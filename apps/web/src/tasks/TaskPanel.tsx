@@ -2,11 +2,12 @@
 // only displays the live checks and the verdict.
 import { useTeleop } from '../stores/teleop'
 
-const CHECKS: { key: 'in_zone' | 'resting' | 'released'; label: string }[] = [
-  { key: 'in_zone', label: 'Cube centre inside zone' },
-  { key: 'resting', label: 'Resting on the surface' },
-  { key: 'released', label: 'Released by the gripper' },
-]
+const CHECK_LABELS: Record<string, string> = {
+  in_zone: 'Cube centre inside zone',
+  resting: 'Resting on the surface',
+  released: 'Released by the gripper',
+  all_arms: 'Touched by every arm (handover)',
+}
 
 const REASONS: Record<string, string> = {
   task_success: 'goal held for the required dwell time',
@@ -42,10 +43,13 @@ export function TaskPanel() {
           </div>
         )}
         <ul className="task-checks">
-          {CHECKS.map((c) => (
-            <li key={c.key} className={task.checks[c.key] ? 'ok' : ''}><i />{c.label}</li>
+          {Object.entries(task.checks).map(([key, ok]) => (
+            <li key={key} className={ok ? 'ok' : ''}><i />{CHECK_LABELS[key] ?? key}</li>
           ))}
         </ul>
+        {task.checks.all_arms !== undefined && (
+          <div className="kv"><span>arms that touched it</span><span className="mono">{task.arms_contacted.join(', ') || '—'}</span></div>
+        )}
         <div className="kv"><span>hold</span><span className="mono">{task.dwell.toFixed(1)} / {task.dwell_required.toFixed(1)} s</span></div>
         <div className="meter"><div style={{ width: `${Math.min(100, (100 * task.dwell) / task.dwell_required)}%` }} /></div>
         <div className="kv"><span>time</span><span className="mono">{task.elapsed.toFixed(1)} / {task.time_limit.toFixed(0)} s</span></div>

@@ -41,7 +41,12 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
 
 - ✅ Robot registry; Franka Panda added with zero frontend changes.
 - ✅ Same input modes on both robots.
-- ☐ Bimanual ALOHA-style embodiment (needs multi-EE targets in protocol + runtime).
+- ✅ Bimanual ALOHA 2 (Menagerie, 2 × ViperX 300 6-DoF): N-arm registry/runtime, per-arm IK, targets,
+  grippers, gizmos and panels; protocol v0.4 (`arm` on commands, `ee[]`, `ik{arm}`); episode schema
+  0.2 (per-arm channels, 0.1 episodes upgraded on load). *`test_bimanual.py` (per-arm independence,
+  shapes, handover predicate, scripted handover success); all runtime tests run on ALOHA; IK round
+  trips per arm. Browser: handover task succeeded (39 s) and its episode replayed with Δq = 0.*
+  ☐ Bimanual webcam tracking (two hands) not implemented; webcam drives the selected arm.
 - ☐ Hardware adapter skeleton for SO-101 via LeRobot. **Untested until physical validation.**
 
 ## M5 — Input methods
@@ -99,3 +104,7 @@ See [EPISODES.md](EPISODES.md).
 - Episode saves run in a worker thread; a very long episode (minutes) takes a moment to compress
   and appears in the list when done.
 - The bottom panel is cramped below ~1000 px window width.
+- ALOHA sags ~16 mm under gravity at the neutral pose (no gravity compensation, as on the real
+  robot); targets and actual EE frames show the offset.
+- The handover check accepts a table relay (place, then re-grasp by the other arm) as well as a
+  mid-air exchange: it requires every arm to have touched the cube, not simultaneous contact.

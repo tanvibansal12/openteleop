@@ -29,9 +29,6 @@ export function LeftSidebar() {
             <span className="dim">{r.topology.replace('_', '-')}</span>
           </button>
         ))}
-        <div className="list-item disabled" title="Planned: bimanual ALOHA-style embodiment">
-          <span>ALOHA bimanual</span><span className="dim">planned</span>
-        </div>
       </section>
       <TaskPanel />
       <section className="panel">

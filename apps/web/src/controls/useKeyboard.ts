@@ -17,12 +17,19 @@ export function useKeyboard(): void {
         s.send({ type: 'stop' })
         return
       }
+      const arms = s.caps?.arms ?? []
+      const n = Number(k)
+      if (Number.isInteger(n) && n >= 1 && n <= arms.length) {
+        s.set({ selectedArm: arms[n - 1].id })
+        return
+      }
       if (!s.state?.armed) return
       if (k in KEYMAP) {
         const [axis, sign] = KEYMAP[k]
         jog(axis, sign * STEP_M, 'keyboard')
       } else if (k === 'g' && !e.repeat) {
-        s.send({ type: 'gripper', opening: s.state.gripper.goal > 0.5 ? 0 : 1, source: 'keyboard' })
+        const i = Math.max(0, arms.findIndex((a) => a.id === s.selectedArm))
+        s.send({ type: 'gripper', opening: (s.state.gripper.goal[i] ?? 0) > 0.5 ? 0 : 1, source: 'keyboard', arm: arms[i]?.id })
       }
     }
     window.addEventListener('keydown', onKey)

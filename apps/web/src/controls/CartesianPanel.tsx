@@ -4,22 +4,26 @@ import { useState } from 'react'
 import { useTeleop } from '../stores/teleop'
 import { jog, snapTargetToEe } from './targetActions'
 import { fmtMm, quatToRpy, RAD2DEG } from './format'
+import { useSelectedArm } from './arms'
+import { ArmTabs } from './ArmTabs'
 
 const AXES = ['x', 'y', 'z'] as const
 
 export function CartesianPanel() {
-  const ee = useTeleop((s) => s.state?.ee)
-  const target = useTeleop((s) => s.target)
+  const { arm } = useSelectedArm()
+  const ee = useTeleop((s) => s.state?.ee.find((e) => e.arm === arm?.id))
+  const target = useTeleop((s) => (arm ? s.targets[arm.id] : undefined))
   const caps = useTeleop((s) => s.caps)
   const armed = useTeleop((s) => s.state?.armed ?? false)
   const [stepMm, setStepMm] = useState(5)
-  if (!ee || !caps) return null
+  if (!ee || !caps || !arm) return null
   const rpy = quatToRpy(ee.quat)
   return (
     <section className="panel">
       <header>
-        End effector <span className="dim mono">{caps.ee_site}</span>
-        <button className="btn-xs" onClick={snapTargetToEe}>Snap target</button>
+        End effector <span className="dim mono">{arm.ee_site}</span>
+        <ArmTabs />
+        <button className="btn-xs" onClick={() => snapTargetToEe(arm.id)}>Snap target</button>
       </header>
       <table className="cart mono">
         <thead><tr><th /><th>actual mm</th><th>target mm</th><th>jog</th></tr></thead>
@@ -44,8 +48,8 @@ export function CartesianPanel() {
         </select>
       </div>
       <div className="kv"><span>rpy (ZYX, deg)</span><span className="mono">{rpy.map((v) => (v * RAD2DEG).toFixed(1)).join('  ')}</span></div>
-      {caps.ik_mode === 'position' && <div className="hint">Orientation follows from position (5-DoF arm); not independently commanded.</div>}
-      <div className="hint">Keys: <kbd>W</kbd><kbd>S</kbd> ±x · <kbd>A</kbd><kbd>D</kbd> ±y · <kbd>Q</kbd><kbd>E</kbd> ±z</div>
+      {arm.ik_mode === 'position' && <div className="hint">Orientation follows from position (5-DoF arm); not independently commanded.</div>}
+      <div className="hint">Keys: <kbd>W</kbd><kbd>S</kbd> ±x · <kbd>A</kbd><kbd>D</kbd> ±y · <kbd>Q</kbd><kbd>E</kbd> ±z{caps.arms.length > 1 ? <> · <kbd>1</kbd><kbd>2</kbd> select arm</> : null}</div>
     </section>
   )
 }

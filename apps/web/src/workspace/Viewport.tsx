@@ -33,14 +33,16 @@ function Ground() {
 function useEeDrag() {
   const { camera, gl, raycaster } = useThree()
   return useCallback(
-    (e: ThreeEvent<PointerEvent>) => {
+    (e: ThreeEvent<PointerEvent>, arm: string) => {
       const st = useTeleop.getState()
-      if (!st.state?.armed || st.mode !== 'direct' || !st.target || e.button !== 0) return
+      const target = st.targets[arm]
+      if (!st.state?.armed || st.mode !== 'direct' || !target || e.button !== 0) return
       e.stopPropagation()
+      st.set({ selectedArm: arm })
       const n = new THREE.Vector3()
       camera.getWorldDirection(n)
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, e.point)
-      const offset = new THREE.Vector3(...st.target.pos).sub(e.point)
+      const offset = new THREE.Vector3(...target.pos).sub(e.point)
       const ndc = new THREE.Vector2()
       const hit = new THREE.Vector3()
       useTeleop.getState().set({ eeDragging: true })
@@ -52,9 +54,10 @@ function useEeDrag() {
         if (!raycaster.ray.intersectPlane(plane, hit)) return
         const p = hit.add(offset)
         const s = useTeleop.getState()
-        if (!s.target) return
-        s.setTarget([p.x, p.y, p.z], s.target.quat, true)
-        streamTarget('ee_drag')
+        const t = s.targets[arm]
+        if (!t) return
+        s.setTarget(arm, [p.x, p.y, p.z], t.quat, true)
+        streamTarget('ee_drag', arm)
       }
       const up = () => {
         window.removeEventListener('pointermove', move)
@@ -77,16 +80,23 @@ function Scene({ rotate }: { rotate: boolean }) {
   const eeDragging = useTeleop((s) => s.eeDragging)
   const replaying = useTeleop((s) => s.state?.playback != null)
   const { camera } = useThree()
-  // Frame the camera from the robot's declared workspace (no per-robot constants).
+  // Frame the camera from the robot's declared workspace and topology (no per-robot constants).
   const reach = caps ? caps.workspace.max[0] : 0.5
   const scale = reach
+  const bimanual = (caps?.arms.length ?? 1) > 1
 
   useEffect(() => {
     if (!caps) return
-    camera.position.set(1.5 * reach, -1.5 * reach, 1.1 * reach)
-    orbit.current?.target.set(0.35 * reach, 0, 0.3 * reach)
+    if (bimanual) {
+      // Operator's point of view: in front of the table, left arm on the left.
+      camera.position.set(0, -2.3 * reach, 1.5 * reach)
+      orbit.current?.target.set(0, 0, 0.1 * reach)
+    } else {
+      camera.position.set(1.5 * reach, -1.5 * reach, 1.1 * reach)
+      orbit.current?.target.set(0.35 * reach, 0, 0.3 * reach)
+    }
     orbit.current?.update()
-  }, [caps, camera, reach])
+  }, [caps, camera, reach, bimanual])
 
   return (
     <>
@@ -97,10 +107,10 @@ function Scene({ rotate }: { rotate: boolean }) {
       </directionalLight>
       <Ground />
       <RobotModel onEePointerDown={onEeDown} />
-      <EeFrame size={0.12 * scale} />
+      {caps?.arms.map((a) => <EeFrame key={a.id} arm={a.id} size={(bimanual ? 0.08 : 0.12) * scale} />)}
       <EpisodePath />
       <ViewBasisTracker />
-      {mode !== 'joint' && !replaying && <TargetGizmo rotate={rotate} />}
+      {mode !== 'joint' && !replaying && caps?.arms.map((a) => <TargetGizmo key={a.id} arm={a.id} rotate={rotate} />)}
       {mode !== 'joint' && <WorkspaceBox />}
       <OrbitControls ref={orbit} makeDefault enableDamping={false} enabled={!eeDragging} />
       <GizmoHelper alignment="bottom-right" margin={[56, 56]}>
@@ -115,6 +125,8 @@ export function Viewport() {
   const caps = useTeleop((s) => s.caps)
   const armed = useTeleop((s) => s.state?.armed ?? false)
   const mode = useTeleop((s) => s.mode)
+  const selectedArm = useTeleop((s) => s.selectedArm)
+  const armCaps = caps?.arms.find((a) => a.id === selectedArm)
   const playback = useTeleop((s) => s.state?.playback ?? null)
   const task = useTeleop((s) => (s.state?.task?.status === 'running' ? s.state.task : null))
   useEffect(() => {
@@ -136,8 +148,9 @@ export function Viewport() {
         {!playback && mode === 'direct' && !armed && <span className="hud-warn">Disarmed — arm to move the target</span>}
         {!playback && mode === 'direct' && armed && (
           <span>
-            Drag the gripper or gizmo ·{' '}
-            {caps?.ik_mode === 'pose' ? <>gizmo: <b>{rotate ? 'rotate' : 'translate'}</b> (R)</> : 'position-only IK (5-DoF)'}
+            {(caps?.arms.length ?? 1) > 1 && <>Arm <b>{selectedArm}</b> (1/2 to switch) · </>}
+            Drag a gripper or the gizmo ·{' '}
+            {armCaps?.ik_mode === 'pose' ? <>gizmo: <b>{rotate ? 'rotate' : 'translate'}</b> (R)</> : 'position-only IK (5-DoF)'}
           </span>
         )}
       </div>

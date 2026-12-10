@@ -1,4 +1,10 @@
-# OpenTeleop WebSocket protocol — v0.3
+# OpenTeleop WebSocket protocol — v0.4
+
+v0.4 (breaking): multi-arm. `cartesian_target` and `gripper` take optional `arm` (default: first
+arm); `state.ee` is a list `[{arm,pos,quat}]`, `state.ik` a map `{arm: report}`,
+`state.gripper.cmd/goal` lists per arm; capabilities list `arms[]` (`id, joints, home, ik_mode,
+ee_site, ee_body, gripper`) instead of top-level `ik_mode/ee_site/ee_body/gripper`; `state.task`
+adds `arms_contacted` and an optional `checks.all_arms`.
 
 v0.3 (additive over 0.2): `task_start`, `task_abort`, `state.task`, `GET /api/tasks`.
 
@@ -21,8 +27,8 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 | `select_robot` | `robot_id`, `scene` | reloads the simulation |
 | `set_armed` | `armed` | arming re-initialises goals from measured state |
 | `joint_targets` | `targets: {joint: value}`, `source?` | rad or m; clamped to limits (`warning: joint_limit_clamped`) |
-| `cartesian_target` | `frame: "world"`, `position[3]`, `quaternion[4] \| null`, `source?` | quaternion ignored for position-IK robots |
-| `gripper` | `opening ∈ [0,1]`, `source?` | 0 = closed |
+| `cartesian_target` | `frame: "world"`, `position[3]`, `quaternion[4] \| null`, `source?`, `arm?` | quaternion ignored for position-IK robots |
+| `gripper` | `opening ∈ [0,1]`, `source?`, `arm?` | 0 = closed |
 | `reset` | — | deterministic initial state |
 | `stop` | — | disarm + hold measured configuration (or exit replay) |
 | `record_start` | `task`, `notes`, `control_mode?` | starts an episode |
@@ -50,7 +56,7 @@ disconnect).
 | `recording_started` | `episode_id` |
 | `episode_saved` | `episode` (summary) |
 | `warning` | `code`, `seq` |
-| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active` |
+| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active` |
 
 `last_cmd_seq` is the seq of the last motion command applied by the runtime for the current
 controlling client; the frontend uses it to measure command→state latency.

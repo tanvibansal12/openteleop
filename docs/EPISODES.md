@@ -1,6 +1,7 @@
 # Episode recording, replay and export
 
-Schema: `openteleop.episode/0.1`. Implementation: `backend/openteleop/recording/`.
+Schema: `openteleop.episode/0.2` (0.2 adds per-arm channels; 0.1 single-arm episodes are upgraded
+in memory on load: `ee_pos (T,3)` → `(T,1,3)`, etc.). Implementation: `backend/openteleop/recording/`.
 
 ## What is recorded
 
@@ -15,16 +16,16 @@ index *i*. Recording does not require the robot to be armed; idle and disarmed p
 | `wall_time` | (T,) | ms, server wall clock (unix epoch) |
 | `qpos`, `qvel` | (T, nq), (T, nv) | full MuJoCo state (robot + free-joint objects) |
 | `ctrl` | (T, nu) | full actuator command applied during the tick — exact action for command replay |
-| `action_q` | (T, n_arm) | rad\|m, arm setpoint after velocity limiting (what the actuators tracked) |
-| `action_q_goal` | (T, n_arm) | rad\|m, operator goal after IK + limit clamping, before velocity limiting |
-| `action_gripper` | (T,) | normalised opening command, 0 = closed |
-| `obs_q`, `obs_qd` | (T, n_arm) | measured arm joint positions / velocities |
+| `action_q` | (T, n_joints) | rad\|m, arm setpoint after velocity limiting (what the actuators tracked) |
+| `action_q_goal` | (T, n_joints) | rad\|m, operator goal after IK + limit clamping, before velocity limiting |
+| `action_gripper` | (T, n_arms) | normalised opening command per arm, 0 = closed |
+| `obs_q`, `obs_qd` | (T, n_joints) | measured arm joint positions / velocities |
 | `obs_gripper_q` | (T, n_grip) | raw gripper joint positions |
-| `ee_pos`, `ee_quat` | (T, 3), (T, 4) | end-effector site pose, world, quaternion (w,x,y,z) |
+| `ee_pos`, `ee_quat` | (T, n_arms, 3), (T, n_arms, 4) | end-effector site poses per arm (`meta.arms` order), world, (w,x,y,z) |
 | `object_pos`, `object_quat` | (T, n_obj, 3/4) | object body poses, world |
 | `object_contact_force` | (T, n_obj) | N, sum of contact normal force magnitudes on each object |
 | `n_contacts` | (T,) | active MuJoCo contacts |
-| `ik_status`, `ik_position_error` | (T,) | 0 none / 1 converged / 2 unreachable; m (null/NaN before first solve) |
+| `ik_status`, `ik_position_error` | (T, n_arms) | 0 none / 1 converged / 2 unreachable; m (null/NaN before first solve) |
 | `armed` | (T,) | 1 if motion enabled |
 | `input_source` | (T,) | index into `meta.input_sources` (`gizmo`, `ee_drag`, `keyboard`, `jog`, `joint_slider`, …) |
 

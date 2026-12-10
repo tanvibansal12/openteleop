@@ -45,6 +45,8 @@ unreachable targets are visible rather than hidden.
 | **Damped least squares IK on MuJoCo Jacobians** (`mj_jacSite`), not an external IK library. | Zero extra dependencies, guaranteed consistency with the simulated kinematics, ~0.1 ms/solve. Revisit (e.g. mink / Pinocchio) when we need constraint-aware QP IK or collision avoidance. |
 | Unreachable targets are solved **best-effort** (closest reachable configuration within joint limits) and flagged `unreachable` with the residual. | Gives smooth behaviour at the workspace boundary while never pretending the target was reached. Red target marker + residual in the UI. |
 | Panda uses MuJoCo body `gravcomp`; SO-101 does not. | The Franka controller compensates gravity internally (libfranka commands run on top of it); Menagerie's PD actuators do not. STS3215 hobby servos have no gravity compensation, so SO-101 shows realistic sag. Measured Panda steady-state error went from ~9 mm to 0.01 mm. Declared per robot in the registry (`gravity_compensation`). |
+| **N arms per robot.** `RobotSpec.arms: tuple[ArmSpec, ...]`; one flat joint vector for the whole robot (limits, velocity limiting and joint commands unchanged), with IK solvers, end-effector sites, targets and grippers per arm. Commands carry an optional `arm`; state reports `ee[]` and `ik{arm}`. | Adding ALOHA (2 × 6-DoF) required no robot-specific code in the runtime or frontend: the same panels gain arm tabs, the viewport draws a gizmo per arm, and tasks attribute contacts per arm via each arm's body subtree. |
+| ALOHA keeps Menagerie's system-identified actuator gains and gets **no** gravity compensation. | The real follower arms run Dynamixel position control without gravity compensation, so the measured ~16 mm static sag at the neutral pose (elbow/wrist-angle steady-state errors 0.021/0.026 rad) is kept as part of the twin rather than hidden. A software gravity feed-forward is a possible future option. |
 | Python **3.12** venv, not the system 3.15. | MuJoCo wheels are not published for 3.15 yet (`requires-python >=3.11,<3.14`). |
 | asyncio control loop (single process, single lock). | MuJoCo steps for these models take tens of µs; IK ≈0.1 ms. A thread/process split adds complexity without measured need. Overruns are counted and exposed (`control_overruns`); loading a new robot currently causes one. |
 | Episodes record **full MuJoCo state + raw ctrl + the initial integration state** (`mj_getState`), in addition to the semantic arrays. | Enables two honest replay modes: exact kinematic state replay, and physics re-execution from the identical initial state whose divergence is measured rather than assumed. Costs ~300 kB per 15 s compressed. |
@@ -61,8 +63,8 @@ unreachable targets are visible rather than hidden.
   renderer boundary (`wxyzToThree`, `RobotModel.tsx`).
 * **IK rotation error:** world-frame axis-angle of `q_target ⊗ q_current⁻¹`
   (`mju_mulQuat` + `mju_quat2Vel`), matching the world-frame rotational Jacobian `jacr`.
-* **End-effector frame:** a MuJoCo site per robot (`gripperframe` for SO-101; `tcp` for Panda, added
-  0.1034 m along the hand z axis, the Franka Hand TCP offset).
+* **End-effector frame:** a MuJoCo site per arm (`gripperframe` for SO-101; `tcp` for Panda, added
+  0.1034 m along the hand z axis, the Franka Hand TCP offset; `left/gripper`, `right/gripper` for ALOHA).
 * **Gripper:** normalised opening ∈ [0, 1] (0 = closed) mapped linearly to the actuator's ctrl range
   in the registry. SO-101 "closed" commands slightly past zero jaw angle (−0.17 rad) so that it
   applies grip force on an object.
@@ -109,9 +111,10 @@ e-stop.
 ## 6. Extending
 
 **Add a robot:** put the MJCF under `robots/_vendor/…` (or extend `scripts/fetch_assets.sh`), add a
-`RobotSpec` in `backend/openteleop/robots/registry.py` (arm joints + position actuators, home,
-velocity limits, EE site, gripper mapping, workspace, IK mode), then run the test suite: the IK
-round-trip, runtime, and pick tests are parametrised over the registry. The frontend needs no change.
+`RobotSpec` with one `ArmSpec` per end effector in `backend/openteleop/robots/registry.py` (joints +
+position actuators, home, velocity limits, EE site, IK mode, root body, gripper mapping) plus workspace
+and object/zone regions, then run the test suite: IK round-trip tests run per arm and the runtime
+tests run per robot. The frontend needs no change (ALOHA was added this way).
 
 **Add an input device:** produce the same commands (`cartesian_target`, `joint_targets`,
 `gripper`) through the store's `send`. Keyboard jog (`useKeyboard.ts`) is the reference.

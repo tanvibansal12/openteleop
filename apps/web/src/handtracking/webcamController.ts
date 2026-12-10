@@ -36,6 +36,7 @@ export class WebcamController {
   private lastFrame = 0
   private lastVideoTime = -1
   private anchorPos: Vec3 | null = null
+  private anchorArm: string | null = null // arm being driven; fixed per engagement
   private anchorBasis: { right: Vec3; into: Vec3 } | null = null
 
   async start(video: HTMLVideoElement): Promise<void> {
@@ -116,29 +117,34 @@ export class WebcamController {
     const s = useTeleop.getState()
     for (const ev of out.events) {
       if (ev === 'anchor') {
-        if (!s.target) snapTargetToEe()
-        const t = useTeleop.getState().target
+        const arm = s.selectedArm
+        if (!s.targets[arm]) snapTargetToEe(arm)
+        const t = useTeleop.getState().targets[arm]
+        this.anchorArm = arm
         this.anchorPos = t ? ([...t.pos] as Vec3) : null
         this.anchorBasis = { right: [...viewBasis.right] as Vec3, into: [...viewBasis.into] as Vec3 } // frozen per engagement
       } else if (ev === 'hold') {
         // Stop at the MEASURED pose: the last target may be ahead of the velocity-limited robot.
+        const arm = this.anchorArm ?? s.selectedArm
         this.anchorPos = null
-        snapTargetToEe()
-        streamTarget('webcam')
+        snapTargetToEe(arm)
+        streamTarget('webcam', arm)
         s.pushLog('warn', 'hand tracking lost: holding position')
       } else if (ev === 'grip_close' || ev === 'grip_open') {
-        s.send({ type: 'gripper', opening: ev === 'grip_close' ? 0 : 1, source: 'webcam' })
+        s.send({ type: 'gripper', opening: ev === 'grip_close' ? 0 : 1, source: 'webcam', arm: this.anchorArm ?? s.selectedArm })
       } else if (ev === 'calibrated') {
         const c = this.teleop.calibration
         if (c) s.pushLog('info', `hand calibrated: palm ${(c.palmSize * 100).toFixed(1)} % of image height, jitter ${(c.jitter * 1000).toFixed(2)} ‰`)
       }
     }
-    if (out.offset && this.anchorPos && this.anchorBasis && s.target) {
+    const arm = this.anchorArm
+    const target = arm ? s.targets[arm] : undefined
+    if (out.offset && this.anchorPos && this.anchorBasis && arm && target) {
       const [r, u, f] = out.offset
       const { right, into } = this.anchorBasis
       const p: Vec3 = [0, 1, 2].map((i) => this.anchorPos![i] + r * right[i] + f * into[i] + (i === 2 ? u : 0)) as Vec3
-      s.setTarget(p, s.target.quat, true)
-      streamTarget('webcam')
+      s.setTarget(arm, p, target.quat, true)
+      streamTarget('webcam', arm)
     }
     this.onUpdate?.()
   }

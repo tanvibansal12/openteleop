@@ -75,8 +75,13 @@ export function JointPanel() {
           Home
         </button>
       </header>
-      {caps.joints.map((j, i) => (
-        <JointRow key={`${caps.robot_id}-${j.name}`} j={j} idx={i} />
+      {caps.arms.map((arm) => (
+        <div key={arm.id}>
+          {caps.arms.length > 1 && <div className="arm-label mono">{arm.id}</div>}
+          {caps.joints.map((j, i) =>
+            arm.joints.includes(j.name) ? <JointRow key={`${caps.robot_id}-${j.name}`} j={j} idx={i} /> : null,
+          )}
+        </div>
       ))}
     </section>
   )

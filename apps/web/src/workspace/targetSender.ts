@@ -1,30 +1,33 @@
-// Throttled Cartesian target streaming (leading + trailing edge) so the final pose
+// Throttled Cartesian target streaming per arm (leading + trailing edge) so the final pose
 // of a drag is always delivered, without flooding the server's rate limiter.
 import { useTeleop } from '../stores/teleop'
 import type { InputSource } from '../networking/protocol'
 
-const PERIOD_MS = 20 // 50 Hz
-let last = 0
-let trailing: number | undefined
-let source: InputSource = 'gizmo'
+const PERIOD_MS = 20 // 50 Hz per arm
+const last: Record<string, number> = {}
+const trailing: Record<string, number | undefined> = {}
+const source: Record<string, InputSource> = {}
 
-function sendNow(): void {
-  const { target, caps, send } = useTeleop.getState()
-  if (!target || !caps) return
-  last = performance.now()
+function sendNow(arm: string): void {
+  const { targets, caps, send } = useTeleop.getState()
+  const target = targets[arm]
+  const armCaps = caps?.arms.find((a) => a.id === arm)
+  if (!target || !armCaps) return
+  last[arm] = performance.now()
   send({
     type: 'cartesian_target',
     frame: 'world',
     position: target.pos,
-    quaternion: caps.ik_mode === 'pose' ? target.quat : null,
-    source,
+    quaternion: armCaps.ik_mode === 'pose' ? target.quat : null,
+    source: source[arm],
+    arm,
   })
 }
 
-export function streamTarget(src: InputSource): void {
-  source = src
+export function streamTarget(src: InputSource, arm: string): void {
+  source[arm] = src
   const now = performance.now()
-  window.clearTimeout(trailing)
-  if (now - last >= PERIOD_MS) sendNow()
-  else trailing = window.setTimeout(sendNow, PERIOD_MS - (now - last))
+  window.clearTimeout(trailing[arm])
+  if (now - (last[arm] ?? 0) >= PERIOD_MS) sendNow(arm)
+  else trailing[arm] = window.setTimeout(() => sendNow(arm), PERIOD_MS - (now - (last[arm] ?? 0)))
 }

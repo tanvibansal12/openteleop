@@ -6,14 +6,14 @@ import { loadModel, subtree, type LoadedModel } from '../robots/modelLoader'
 import { useTeleop } from '../stores/teleop'
 
 interface Props {
-  onEePointerDown?: (e: ThreeEvent<PointerEvent>) => void
+  onEePointerDown?: (e: ThreeEvent<PointerEvent>, arm: string) => void
 }
 
 export function RobotModel({ onEePointerDown }: Props) {
   const caps = useTeleop((s) => s.caps)
   const showCollision = useTeleop((s) => s.showCollision)
   const [model, setModel] = useState<LoadedModel | null>(null)
-  const [eeBodies, setEeBodies] = useState<Set<number>>(new Set())
+  const [eeBodies, setEeBodies] = useState<Map<number, string>>(new Map()) // body id -> arm id
 
   useEffect(() => {
     if (!caps) return
@@ -27,7 +27,7 @@ export function RobotModel({ onEePointerDown }: Props) {
         }
         loaded = m
         setModel(m)
-        setEeBodies(subtree(m.desc, caps.ee_body))
+        setEeBodies(new Map(caps.arms.flatMap((a) => [...subtree(m.desc, a.ee_body)].map((b) => [b, a.id] as const))))
       })
       .catch((e: unknown) => {
         if (!ctl.signal.aborted) useTeleop.getState().pushLog('error', `model load: ${String(e)}`)
@@ -63,7 +63,7 @@ export function RobotModel({ onEePointerDown }: Props) {
         <primitive
           key={i}
           object={g}
-          onPointerDown={eeBodies.has(i) ? onEePointerDown : undefined}
+          onPointerDown={eeBodies.has(i) && onEePointerDown ? (e: ThreeEvent<PointerEvent>) => onEePointerDown(e, eeBodies.get(i)!) : undefined}
           onPointerOver={eeBodies.has(i) ? () => (document.body.style.cursor = 'grab') : undefined}
           onPointerOut={eeBodies.has(i) ? () => (document.body.style.cursor = '') : undefined}
         />

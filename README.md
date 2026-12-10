@@ -9,8 +9,9 @@ only. There is **no hardware support yet**; nothing here has been run on a physi
 
 What works today (all verified by tests and/or in the browser):
 
-* SO-101 (5-DoF + jaw) and Franka Panda (7-DoF + hand) from MuJoCo Menagerie, rendered from the
-  compiled MuJoCo model; poses streamed from the simulator.
+* SO-101 (5-DoF + jaw), Franka Panda (7-DoF + hand) and bimanual ALOHA 2 (2 × 6-DoF + grippers)
+  from MuJoCo Menagerie, rendered from the compiled MuJoCo model; poses streamed from the simulator.
+  Robots are registry entries: ALOHA needed no robot-specific runtime or frontend code.
 * Direct manipulation: drag the gripper, or use the translate/rotate gizmo; damped-least-squares IK
   in the loop with reachability/limit status and residuals.
 * Joint sliders (generated from the robot description), gripper control, Cartesian jog, keyboard.
@@ -22,7 +23,7 @@ What works today (all verified by tests and/or in the browser):
 * Recording at 100 Hz (actions, joint/EE/object state, contact forces, events, outcome labels),
   kinematic state replay, bit-exact physics command replay with measured divergence, JSON/NPZ
   export. See [docs/EPISODES.md](docs/EPISODES.md).
-* A pick-and-place task (red cube → green zone) with a deterministic, simulator-evaluated success
+* Pick-and-place (single arm) and handover (bimanual) tasks with a deterministic, simulator-evaluated success
   check; every attempt is recorded and labelled automatically. See [docs/TASKS.md](docs/TASKS.md).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
@@ -46,7 +47,8 @@ Open http://127.0.0.1:5173.
 2. Drag the gripper (or the gizmo arrows). The white sphere is your target; the axes at the
    gripper are the *actual* end-effector frame from simulation. Red sphere = unreachable.
 3. `G` toggles the gripper; `W/S A/D Q/E` jog ±x/±y/±z by 5 mm; `Space` = STOP; `R` toggles
-   rotate mode on the Panda gizmo.
+   rotate mode on pose-IK gizmos (Panda, ALOHA). On ALOHA, `1`/`2` (or the left/right tabs, or
+   clicking a gripper) select the arm that keys, panels and the webcam drive.
 4. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
 5. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an
    episode to plot it and draw its end-effector path; **▶ state** / **▶ cmd** replay it;
@@ -59,7 +61,7 @@ Open http://127.0.0.1:5173.
 ## Verify
 
 ```bash
-./scripts/check.sh     # ruff, mypy --strict, pytest (74), tsc, oxlint, vitest (10), vite build
+./scripts/check.sh     # ruff, mypy --strict, pytest (91), tsc, oxlint, vitest (10), vite build
 ```
 
 Key tests: `backend/tests/test_ik.py` (FK∘IK round trip, unreachable reporting),

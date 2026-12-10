@@ -2,6 +2,11 @@ import { create } from 'zustand'
 import type { ConnStatus } from '../networking/connection'
 import type { Capabilities, ClientCommand, EpisodeSummary, RobotSummary, StateMsg, TaskSummary, Trajectory, Vec3, QuatWXYZ } from '../networking/protocol'
 
+export interface Target {
+  pos: Vec3
+  quat: QuatWXYZ
+}
+
 export type ControlMode = 'direct' | 'joint' | 'cartesian' | 'webcam'
 
 export interface LogEntry {
@@ -24,9 +29,11 @@ interface TeleopState {
   showCollision: boolean
   /** True while the operator drags the EE directly (orbit camera is suspended). */
   eeDragging: boolean
-  /** Operator's Cartesian target (world frame). Null until initialised from the EE pose. */
-  target: { pos: Vec3; quat: QuatWXYZ } | null
-  targetVersion: number // bumped when the target is set programmatically (gizmo re-syncs)
+  /** Operator's Cartesian target per arm (world frame); absent until initialised from the EE pose. */
+  targets: Record<string, Target>
+  targetVersion: number // bumped when a target is set programmatically (gizmos re-sync)
+  /** Arm that keyboard, jog, webcam and the side panels act on. */
+  selectedArm: string
   log: LogEntry[]
   episodes: EpisodeSummary[]
   tasks: TaskSummary[]
@@ -38,7 +45,7 @@ interface TeleopState {
   pushLog: (level: LogEntry['level'], text: string) => void
   addRtt: (ms: number) => void
   addCmdLatency: (ms: number) => void
-  setTarget: (pos: Vec3, quat: QuatWXYZ, programmatic: boolean) => void
+  setTarget: (arm: string, pos: Vec3, quat: QuatWXYZ, programmatic: boolean) => void
 }
 
 export const useTeleop = create<TeleopState>((set, get) => ({
@@ -51,8 +58,9 @@ export const useTeleop = create<TeleopState>((set, get) => ({
   mode: 'direct',
   showCollision: false,
   eeDragging: false,
-  target: null,
+  targets: {},
   targetVersion: 0,
+  selectedArm: 'arm',
   log: [],
   episodes: [],
   tasks: [],
@@ -63,8 +71,11 @@ export const useTeleop = create<TeleopState>((set, get) => ({
   pushLog: (level, text) => set({ log: [...get().log.slice(-199), { t: Date.now(), level, text }] }),
   addRtt: (ms) => set({ rttMs: ewma(get().rttMs, ms) }),
   addCmdLatency: (ms) => set({ cmdLatencyMs: ewma(get().cmdLatencyMs, ms) }),
-  setTarget: (pos, quat, programmatic) =>
-    set({ target: { pos, quat }, targetVersion: programmatic ? get().targetVersion + 1 : get().targetVersion }),
+  setTarget: (arm, pos, quat, programmatic) =>
+    set({
+      targets: { ...get().targets, [arm]: { pos, quat } },
+      targetVersion: programmatic ? get().targetVersion + 1 : get().targetVersion,
+    }),
 }))
 
 // Dev-only handle for debugging and browser-driven verification.

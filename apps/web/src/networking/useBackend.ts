@@ -36,7 +36,7 @@ export function useBackend(): void {
         switch (m.type) {
           case 'welcome':
           case 'robot_loaded':
-            s.set({ caps: m.capabilities, state: null, target: null })
+            s.set({ caps: m.capabilities, state: null, targets: {}, selectedArm: m.capabilities.arms[0]?.id ?? 'arm' })
             needTargetInit = true
             s.pushLog('info', `${m.type === 'welcome' ? 'session' : 'loaded'}: ${m.capabilities.display_name} / ${m.capabilities.scene}`)
             break

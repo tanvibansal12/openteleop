@@ -26,6 +26,24 @@ Success when **all** of these hold continuously for 0.5 s:
 Failure when: the 120 s time limit (sim time) elapses, or the operator aborts, resets, or switches
 robot. There is no other failure condition yet (e.g. knocking other cubes is allowed).
 
+## `handover_red` — Hand the red cube across and place it (multi-arm robots)
+
+Same scene, zone and checks as `pick_place_red`, plus:
+
+| check | definition |
+|---|---|
+| `all_arms` | every arm has contacted the cube at least once since the task started (contacts attributed per arm via each arm's body subtree) |
+
+Time limit 180 s. On ALOHA the geometry makes the handover necessary, not just checked: with top-down
+grasps the left arm cannot reach x = +0.2 m and the right cannot reach x = −0.2 m (IK residuals
+64–98 mm), and the red cube starts at x ≈ −0.22 m with the zone at (+0.22, +0.05) m. A table relay
+(left sets it down on the centre line, right picks it up) satisfies the check, as does a mid-air
+exchange. `pick_place_red` is offered only for single-arm robots.
+
+Tested: a scripted relay handover through the teleop API succeeds; a cube moved into the zone
+without both arms touching it does not (`backend/tests/test_bimanual.py`). In the browser the
+handover task succeeded in 39.3 s and its episode replayed through the physics with zero divergence.
+
 ## Lifecycle
 
 1. **Start task** reloads the task scene (deterministic initial state) and starts a recording

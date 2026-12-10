@@ -1,6 +1,6 @@
 // OpenTeleop wire protocol v0.1 — mirrors backend/openteleop/api/protocol.py.
 // SI units. World frame: +Z up, right-handed. Quaternions are (w, x, y, z).
-export const PROTOCOL_VERSION = '0.3'
+export const PROTOCOL_VERSION = '0.4'
 
 export type Vec3 = [number, number, number]
 export type QuatWXYZ = [number, number, number, number]
@@ -11,6 +11,16 @@ export interface JointInfo {
   lower: number
   upper: number
   max_velocity: number
+}
+
+export interface ArmCaps {
+  id: string
+  joints: string[]
+  home: number[]
+  ik_mode: 'position' | 'pose'
+  ee_site: string
+  ee_body: string
+  gripper: { joints: string[]; home: number } | null
 }
 
 export interface Capabilities {
@@ -24,12 +34,9 @@ export interface Capabilities {
   scene: string
   topology: string
   control_modes: string[]
-  ik_mode: 'position' | 'pose'
-  ee_site: string
-  ee_body: string
+  arms: ArmCaps[] // one per end effector; joints[] below is all arms, flat, in arm order
   home: number[]
   joints: JointInfo[]
-  gripper: { joints: string[]; home: number } | null
   workspace: { min: Vec3; max: Vec3 }
   sensors: string[]
   optional: string[]
@@ -81,7 +88,8 @@ export interface TaskState {
   end_reason: string | null
   elapsed: number
   time_limit: number
-  checks: { in_zone: boolean; resting: boolean; released: boolean }
+  checks: Record<string, boolean> // in_zone, resting, released, (all_arms)
+  arms_contacted: string[]
   dwell: number
   dwell_required: number
   episode_id: string | null
@@ -102,13 +110,14 @@ export interface EpisodeSummary {
 
 export interface Trajectory {
   t: number[]
-  ee_pos: Vec3[]
+  ee_pos: Vec3[][] // [t][arm]
   obs_q: number[][]
   action_q: number[][]
   obs_gripper_q: number[][]
-  action_gripper: number[]
-  ik_status: number[]
+  action_gripper: number[][]
+  ik_status: number[][]
   joints: string[]
+  arms: string[]
   robot_id: string
   n_samples: number
 }
@@ -128,9 +137,9 @@ export interface StateMsg {
   qd: number[]
   q_cmd: number[]
   q_goal: number[]
-  gripper: { q: number[]; cmd: number; goal: number }
-  ee: { pos: Vec3; quat: QuatWXYZ }
-  ik: IkInfo | null
+  gripper: { q: number[]; cmd: number[]; goal: number[] } // cmd/goal per arm
+  ee: { arm: string; pos: Vec3; quat: QuatWXYZ }[]
+  ik: Record<string, IkInfo> // per arm, only arms that have received a Cartesian target
   contacts: number
   recording: { episode_id: string; duration: number } | null
   playback: PlaybackStatus | null
@@ -158,8 +167,8 @@ export type ClientCommand =
   | { type: 'select_robot'; robot_id: string; scene: string }
   | { type: 'set_armed'; armed: boolean }
   | { type: 'joint_targets'; targets: Record<string, number>; source?: InputSource }
-  | { type: 'cartesian_target'; frame: 'world'; position: Vec3; quaternion: QuatWXYZ | null; source?: InputSource }
-  | { type: 'gripper'; opening: number; source?: InputSource }
+  | { type: 'cartesian_target'; frame: 'world'; position: Vec3; quaternion: QuatWXYZ | null; source?: InputSource; arm?: string }
+  | { type: 'gripper'; opening: number; source?: InputSource; arm?: string }
   | { type: 'record_start'; task: string; notes: string; control_mode: string | null }
   | { type: 'record_stop'; outcome: Outcome }
   | { type: 'playback_start'; episode_id: string; mode: PlaybackMode }
