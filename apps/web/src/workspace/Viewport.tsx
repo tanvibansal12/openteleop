@@ -114,6 +114,7 @@ export function Viewport() {
   const armed = useTeleop((s) => s.state?.armed ?? false)
   const mode = useTeleop((s) => s.mode)
   const playback = useTeleop((s) => s.state?.playback ?? null)
+  const task = useTeleop((s) => (s.state?.task?.status === 'running' ? s.state.task : null))
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.target instanceof HTMLInputElement) return
@@ -129,6 +130,7 @@ export function Viewport() {
       </Canvas>
       <div className="viewport-hud">
         {playback && <span className="hud-replay">Replaying {playback.episode_id} ({playback.mode}) — not live; exit replay to control</span>}
+        {task && <div className="hud-task">Task: {task.description}</div>}
         {!playback && mode === 'direct' && !armed && <span className="hud-warn">Disarmed — arm to move the target</span>}
         {!playback && mode === 'direct' && armed && (
           <span>

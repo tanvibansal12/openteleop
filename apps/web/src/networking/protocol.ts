@@ -1,6 +1,6 @@
 // OpenTeleop wire protocol v0.1 — mirrors backend/openteleop/api/protocol.py.
 // SI units. World frame: +Z up, right-handed. Quaternions are (w, x, y, z).
-export const PROTOCOL_VERSION = '0.2'
+export const PROTOCOL_VERSION = '0.3'
 
 export type Vec3 = [number, number, number]
 export type QuatWXYZ = [number, number, number, number]
@@ -64,6 +64,29 @@ export interface PlaybackStatus {
   max_object_divergence: number | null
 }
 
+export interface TaskSummary {
+  id: string
+  title: string
+  description: string
+  scene: string
+  time_limit_s: number
+  robots: string[]
+}
+
+export interface TaskState {
+  task_id: string
+  title: string
+  description: string
+  status: 'running' | 'success' | 'failure'
+  end_reason: string | null
+  elapsed: number
+  time_limit: number
+  checks: { in_zone: boolean; resting: boolean; released: boolean }
+  dwell: number
+  dwell_required: number
+  episode_id: string | null
+}
+
 export interface EpisodeSummary {
   id: string
   robot_id: string
@@ -111,6 +134,7 @@ export interface StateMsg {
   contacts: number
   recording: { episode_id: string; duration: number } | null
   playback: PlaybackStatus | null
+  task: TaskState | null
   bodies: number[] // nbody * 7: px py pz qw qx qy qz
 }
 
@@ -140,6 +164,8 @@ export type ClientCommand =
   | { type: 'record_stop'; outcome: Outcome }
   | { type: 'playback_start'; episode_id: string; mode: PlaybackMode }
   | { type: 'playback_control'; action: 'pause' | 'resume' | 'stop' | 'seek'; t?: number }
+  | { type: 'task_start'; task_id: string }
+  | { type: 'task_abort' }
   | { type: 'reset' }
   | { type: 'stop' }
 

@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { Connection } from './connection'
 import { useTeleop } from '../stores/teleop'
 import { snapTargetToEe } from '../controls/targetActions'
-import type { RobotSummary } from './protocol'
+import type { RobotSummary, TaskSummary } from './protocol'
 import { refreshEpisodes } from '../recording/api'
 
 export function useBackend(): void {
@@ -16,6 +16,10 @@ export function useBackend(): void {
       .then((r) => r.json() as Promise<RobotSummary[]>)
       .then((robots) => store.set({ robots }))
       .catch((e: unknown) => store.pushLog('error', `robot list: ${String(e)}`))
+    fetch('/api/tasks')
+      .then((r) => r.json() as Promise<TaskSummary[]>)
+      .then((tasks) => store.set({ tasks }))
+      .catch((e: unknown) => store.pushLog('error', `task list: ${String(e)}`))
 
     const proto = location.protocol === 'https:' ? 'wss' : 'ws'
     const conn = new Connection(`${proto}://${location.host}/ws`, {

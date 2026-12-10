@@ -1,4 +1,5 @@
 import { useTeleop, type ControlMode } from '../stores/teleop'
+import { TaskPanel } from '../tasks/TaskPanel'
 
 const MODES: { id: ControlMode; label: string; hint: string }[] = [
   { id: 'direct', label: 'Direct manipulation', hint: 'Drag the end effector; IK in the loop' },
@@ -31,6 +32,7 @@ export function LeftSidebar() {
           <span>ALOHA bimanual</span><span className="dim">planned</span>
         </div>
       </section>
+      <TaskPanel />
       <section className="panel">
         <header>Control mode</header>
         {MODES.map((m) => (
@@ -51,6 +53,7 @@ export function LeftSidebar() {
         <header>Scene</header>
         <select value={caps?.scene ?? 'cubes'} onChange={(e) => caps && select(caps.robot_id, e.target.value)}>
           <option value="cubes">Cubes on ground plane</option>
+          <option value="pick_place">Cubes + target zone</option>
           <option value="empty">Empty</option>
         </select>
         <label className="check"><input type="checkbox" checked={showCollision} onChange={(e) => set({ showCollision: e.target.checked })} /> Collision geometry</label>

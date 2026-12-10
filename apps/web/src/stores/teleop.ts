@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { ConnStatus } from '../networking/connection'
-import type { Capabilities, ClientCommand, EpisodeSummary, RobotSummary, StateMsg, Trajectory, Vec3, QuatWXYZ } from '../networking/protocol'
+import type { Capabilities, ClientCommand, EpisodeSummary, RobotSummary, StateMsg, TaskSummary, Trajectory, Vec3, QuatWXYZ } from '../networking/protocol'
 
 export type ControlMode = 'direct' | 'joint' | 'cartesian'
 
@@ -29,6 +29,7 @@ interface TeleopState {
   targetVersion: number // bumped when the target is set programmatically (gizmo re-syncs)
   log: LogEntry[]
   episodes: EpisodeSummary[]
+  tasks: TaskSummary[]
   /** Episode whose trajectory is shown (path in 3D, joint plot). */
   selectedEpisode: string | null
   trajectory: Trajectory | null
@@ -54,6 +55,7 @@ export const useTeleop = create<TeleopState>((set, get) => ({
   targetVersion: 0,
   log: [],
   episodes: [],
+  tasks: [],
   selectedEpisode: null,
   trajectory: null,
   send: () => null,

@@ -1,4 +1,6 @@
-# OpenTeleop WebSocket protocol — v0.2
+# OpenTeleop WebSocket protocol — v0.3
+
+v0.3 (additive over 0.2): `task_start`, `task_abort`, `state.task`, `GET /api/tasks`.
 
 v0.2 (additive over 0.1): recording/playback messages, optional `source` on motion commands,
 `recording`/`playback` in `state`.
@@ -27,6 +29,8 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 | `record_stop` | `outcome: success\|failure\|unlabeled` | ends and saves the episode |
 | `playback_start` | `episode_id`, `mode: state\|command` | loads the episode's robot/scene if needed |
 | `playback_control` | `action: pause\|resume\|stop\|seek`, `t?` | seek: state mode only |
+| `task_start` | `task_id` | loads the task scene, starts a labelled recording |
+| `task_abort` | — | running task → failure; finished task → dismissed |
 
 `source` is an input-device tag (`^[a-z0-9_]+$`, ≤ 32 chars) recorded with the action.
 
@@ -40,13 +44,13 @@ disconnect).
 |---|---|
 | `welcome` | `protocol`, `client_id`, `capabilities` |
 | `robot_loaded` | `capabilities` |
-| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
+| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `task{task_id,title,description,status,end_reason,elapsed,time_limit,checks{in_zone,resting,released},dwell,dwell_required,episode_id}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
 | `pong` | `seq`, `client_time`, `server_time` |
 | `reset_done` | `seq` |
 | `recording_started` | `episode_id` |
 | `episode_saved` | `episode` (summary) |
 | `warning` | `code`, `seq` |
-| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed` |
+| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active` |
 
 `last_cmd_seq` is the seq of the last motion command applied by the runtime for the current
 controlling client; the frontend uses it to measure command→state latency.
@@ -55,6 +59,7 @@ controlling client; the frontend uses it to measure command→state latency.
 
 * `GET /api/robots` — registry summary.
 * `GET /api/scenes`
+* `GET /api/tasks` — task specs and the robots each supports.
 * `GET /api/robots/{id}/scenes/{scene}/model` — bodies, geoms (body-relative pose, rgba, group), mesh table.
 * Episodes: `GET /api/episodes`, `GET/PATCH/DELETE /api/episodes/{id}`, `GET /api/episodes/{id}/trajectory`, `GET /api/episodes/{id}/export.json`, `GET /api/episodes/{id}/export.npz` — see [docs/EPISODES.md](../../docs/EPISODES.md).
 * `GET /api/robots/{id}/scenes/{scene}/meshes.bin` — `float32[vert_floats]` then `uint32[face_ints]`, little endian.

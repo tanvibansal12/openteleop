@@ -140,3 +140,16 @@ select.outcome.success { color: var(--ok); } select.outcome.failure { color: var
 .pill.replay { color: #b083f0; } .pill.replay i { background: #b083f0; }
 .hud-replay { color: #b083f0; }
 .log .error { color: var(--err); } .log .warn { color: var(--warn); }
+
+.task-title { color: var(--fg-strong); margin-bottom: 2px; }
+.task-checks { list-style: none; margin: 6px 0; padding: 0; }
+.task-checks li { display: flex; align-items: center; gap: 6px; padding: 1px 0; color: var(--fg-dim); }
+.task-checks li.ok { color: var(--ok); }
+.task-checks li i { width: 8px; height: 8px; border: 1px solid currentColor; border-radius: 1px; }
+.task-checks li.ok i { background: currentColor; }
+.meter { height: 3px; background: var(--line-2); margin: 4px 0; }
+.meter > div { height: 100%; background: var(--ok); }
+.task-result { padding: 4px 6px; border: 1px solid; border-radius: 2px; margin: 6px 0; font-weight: 600; }
+.task-result.success { color: var(--ok); border-color: #2f5f31; background: #142016; }
+.task-result.failure { color: var(--err); border-color: #6b2a2a; background: #201414; }
+.hud-task { color: var(--fg); margin-bottom: 2px; }

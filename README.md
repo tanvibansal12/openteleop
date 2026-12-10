@@ -19,6 +19,8 @@ What works today (all verified by tests and/or in the browser):
 * Recording at 100 Hz (actions, joint/EE/object state, contact forces, events, outcome labels),
   kinematic state replay, bit-exact physics command replay with measured divergence, JSON/NPZ
   export. See [docs/EPISODES.md](docs/EPISODES.md).
+* A pick-and-place task (red cube → green zone) with a deterministic, simulator-evaluated success
+  check; every attempt is recorded and labelled automatically. See [docs/TASKS.md](docs/TASKS.md).
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
 [packages/protocol/PROTOCOL.md](packages/protocol/PROTOCOL.md).
@@ -46,17 +48,20 @@ Open http://127.0.0.1:5173.
 5. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an
    episode to plot it and draw its end-effector path; **▶ state** / **▶ cmd** replay it;
    **JSON** / **NPZ** export it. Episodes are stored in `data/episodes/`.
+6. Left sidebar → **Start task**: arm, pick the red cube, set it down in the green square and let
+   go. The checklist turns green and the attempt is saved as success (or failure on timeout/abort).
 
 ## Verify
 
 ```bash
-./scripts/check.sh     # ruff, mypy --strict, pytest (63 tests), tsc, oxlint, vite build
+./scripts/check.sh     # ruff, mypy --strict, pytest (74 tests), tsc, oxlint, vite build
 ```
 
 Key tests: `backend/tests/test_ik.py` (FK∘IK round trip, unreachable reporting),
 `test_runtime.py` (limits, arming, determinism, physics tracking), `test_server.py` (WebSocket,
 stale commands, disconnect → disarm), `test_pick.py` (grasp/lift/carry through the teleop API), `test_recording.py` (episode
-consistency, bit-exact command replay, state restore, store safety).
+consistency, bit-exact command replay, state restore, store safety), `test_tasks.py` (success
+detection and its negatives).
 
 ## License
 

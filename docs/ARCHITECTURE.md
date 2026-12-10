@@ -1,7 +1,8 @@
 # OpenTeleop — Architecture
 
 Status: milestones 1–3 (workspace, IK + direct manipulation, physics runtime) and 6 (recording,
-replay, export; see [EPISODES.md](EPISODES.md)) implemented on top of a MuJoCo backend. See [ROADMAP.md](ROADMAP.md) for what is and is not done.
+replay, export, local task with deterministic success; see [EPISODES.md](EPISODES.md) and
+[TASKS.md](TASKS.md)) implemented on top of a MuJoCo backend. See [ROADMAP.md](ROADMAP.md) for what is and is not done.
 
 ## 1. Data flow
 
@@ -130,9 +131,10 @@ backend/openteleop/
   runtime/      runtime.py (intent → validated setpoints → adapter)
   recording/    episode.py (format + store), recorder.py, playback.py (state / command)
   safety/       limits.py (pure validation/limiting functions)
+  tasks/        tasks.py (TaskSpec registry, TaskMonitor success predicate)
   simulation/   scene.py (MjSpec composition), geometry.py (compiled-model export)
 backend/tests/  ik, safety, protocol, runtime, server (WebSocket + REST), pick (physics end-to-end),
-                recording (consistency, bit-exact command replay, restore, store)
+                recording (consistency, bit-exact command replay, restore, store), tasks
 apps/web/src/
   networking/   protocol.ts (types), connection.ts (WS, reconnect, latency), useBackend.ts
   stores/       teleop.ts (zustand)
@@ -140,6 +142,7 @@ apps/web/src/
   workspace/    Viewport, RobotModel, TargetGizmo, EeFrame, WorkspaceBox
   controls/     JointPanel, GripperPanel, CartesianPanel, IkPanel, keyboard
   recording/    RecordingControls, EpisodeList, PlaybackBar, TrajectoryPlot, api.ts
+  tasks/        TaskPanel
   components/   TopBar, LeftSidebar, RightSidebar, BottomBar
 packages/protocol/PROTOCOL.md
 robots/_vendor/  fetched MuJoCo Menagerie files (git-ignored; pinned commit)

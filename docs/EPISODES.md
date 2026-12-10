@@ -37,6 +37,10 @@ dt, joint/gripper/object names, EE site, frame conventions, task, notes, **outco
 `robot_switch`, `max_length` = 600 s), and **events** with sim timestamps: `record_start`,
 `arm`, `disarm`, `stop` (operator intervention), `watchdog`, `record_stop`.
 
+Task attempts (see [TASKS.md](TASKS.md)) add `task_id`, `task_description` and
+`success_criteria` to the metadata; their outcome comes from the task's success check, not from
+the operator.
+
 Episode boundaries: reset and robot switch end the current episode (saved, unlabeled) because
 they are state discontinuities that would invalidate command replay. Failed attempts are saved
 like any other episode.

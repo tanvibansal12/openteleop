@@ -7,6 +7,7 @@ export function RecordingControls() {
   const playing = useTeleop((s) => s.state?.playback != null)
   const connected = useTeleop((s) => s.status === 'open')
   const mode = useTeleop((s) => s.mode)
+  const taskRunning = useTeleop((s) => s.state?.task?.status === 'running')
   const send = useTeleop((s) => s.send)
   const [task, setTask] = useState('')
   const stop = (outcome: Outcome) => send({ type: 'record_stop', outcome })
@@ -19,12 +20,18 @@ export function RecordingControls() {
             <i className="rec-dot" /> REC {rec.duration.toFixed(1)} s
           </div>
           <div className="dim mono rec-id">{rec.episode_id}</div>
-          <div className="hint">Stop and label:</div>
-          <div className="btn-row">
-            <button className="btn-xs ok" onClick={() => stop('success')}>Success</button>
-            <button className="btn-xs bad" onClick={() => stop('failure')}>Failure</button>
-            <button className="btn-xs" onClick={() => stop('unlabeled')}>Unlabeled</button>
-          </div>
+          {taskRunning ? (
+            <div className="hint">Task attempt: the outcome is set by the task's success check. Abort the task to stop.</div>
+          ) : (
+            <>
+              <div className="hint">Stop and label:</div>
+              <div className="btn-row">
+                <button className="btn-xs ok" onClick={() => stop('success')}>Success</button>
+                <button className="btn-xs bad" onClick={() => stop('failure')}>Failure</button>
+                <button className="btn-xs" onClick={() => stop('unlabeled')}>Unlabeled</button>
+              </div>
+            </>
+          )}
         </>
       ) : (
         <>

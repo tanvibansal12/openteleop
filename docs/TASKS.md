@@ -1,0 +1,50 @@
+# Tasks
+
+Implementation: `backend/openteleop/tasks/tasks.py`. A task is an initial scene, a goal, and a
+**deterministic success check evaluated by the backend every control tick from simulator state
+only**. The operator never labels a task attempt; the same episode always gets the same verdict.
+
+## `pick_place_red` — Place the red cube in the green zone
+
+Scene `pick_place`: the three cubes plus a visual-only target square (`place_zone` geom, no
+collision). The zone is declared per robot in the registry (`RobotSpec.place_zone`) and was chosen
+to be IK-reachable at cube height and 8 cm above it, away from joint limits:
+
+| robot | zone centre (x, y) [m] | half-width [m] | cube half-size [m] |
+|---|---|---|---|
+| SO-101 | (0.20, 0.14) | 0.035 | 0.0125 |
+| Franka Panda | (0.45, 0.30) | 0.06 | 0.025 |
+
+Success when **all** of these hold continuously for 0.5 s:
+
+| check | definition |
+|---|---|
+| `in_zone` | cube centre (x, y) inside the zone square |
+| `resting` | cube centre height within 3 mm of its half-size, and linear speed < 0.02 m/s |
+| `released` | no active contact between the cube and any robot geom |
+
+Failure when: the 120 s time limit (sim time) elapses, or the operator aborts, resets, or switches
+robot. There is no other failure condition yet (e.g. knocking other cubes is allowed).
+
+## Lifecycle
+
+1. **Start task** reloads the task scene (deterministic initial state) and starts a recording
+   whose metadata carries `task_id`, `task_description` and `success_criteria` (the full spec,
+   zone and thresholds). Arming is still explicit.
+2. The checks and the dwell timer are streamed in `state.task`; the UI shows them live.
+3. On a verdict, the episode is closed automatically with `outcome` = `success` / `failure`,
+   `end_reason` (`task_success`, `task_timeout`, `aborted`, `reset`, `robot_switch`,
+   `max_length`) and a `task_success` / `task_failure` event.
+4. While a task runs, manual `record_stop` is rejected (`task_active`); abort is the only way to end
+   it early, and it is recorded as a failure.
+
+Tested: real scripted pick-and-place succeeds on both robots; a cube held in the zone, or released
+outside it, never succeeds; timeout / abort / reset / switch record failures; start is
+deterministic (`backend/tests/test_tasks.py`). Verified in the browser: a 27 s SO-101 attempt was
+judged successful and its saved episode replayed through the physics with zero divergence.
+
+## Adding a task
+
+Add a `TaskSpec` to `TASKS`. Today the monitor implements the place-in-zone predicate; a second
+task type (e.g. stacking) needs its own predicate. Keep predicates functions of simulator state
+only.

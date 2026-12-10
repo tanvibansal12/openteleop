@@ -35,7 +35,7 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
 - ✅ Stale-command rejection, NaN rejection, arming, stop, watchdog, ownership, disconnect → disarm.
 - ✅ Measured latency displayed (ping RTT and command→state).
 - ☐ Table-height scene (currently the ground plane is the work surface).
-- ☐ Container / target-zone objects for place tasks.
+- ✅ Target-zone marker for place tasks (`pick_place` scene). ☐ Containers.
 
 ## M4 — Cross-embodiment ✅ (partially)
 
@@ -53,7 +53,7 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
 - ☐ Gamepad (browser Gamepad API) through the same intent pipeline.
 - ☐ Velocity-mode intents for continuous inputs (makes the watchdog meaningful for streaming).
 
-## M6 — Data infrastructure ✅ (except task engine)
+## M6 — Data infrastructure ✅
 
 See [EPISODES.md](EPISODES.md).
 
@@ -72,7 +72,11 @@ See [EPISODES.md](EPISODES.md).
 - ✅ Export: strict JSON (non-finite → null) and NPZ. *`test_record_playback_export_over_api`.*
 - ☐ LeRobot dataset conversion (mapping documented; units conversion needs hardware validation).
 - ☐ Camera observations (needs offscreen rendering).
-- ☐ Simple local task (pick cube → target zone) with deterministic success check.
+- ✅ Local task with deterministic success check: place the red cube in the zone
+  ([TASKS.md](TASKS.md)). Attempts are auto-recorded and auto-labelled; manual labels are refused
+  while a task runs. *`test_tasks.py` (success on both robots, held-in-zone and released-outside
+  negatives, timeout/abort/reset/switch failures, determinism); verified in the browser.*
+- ☐ More task types (stacking, container placement), randomised initial states with recorded seeds.
 
 ## M7 — Release
 
