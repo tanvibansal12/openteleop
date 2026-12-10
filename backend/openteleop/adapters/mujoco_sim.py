@@ -1,0 +1,125 @@
+"""MuJoCo simulation adapter. Authoritative physics state lives in `self.data`."""
+
+from __future__ import annotations
+
+import mujoco
+import numpy as np
+from numpy.typing import NDArray
+
+from openteleop.adapters.base import Capabilities, JointInfo, RobotState
+from openteleop.robots.registry import RobotSpec
+from openteleop.simulation.scene import build_scene
+
+
+def _id(model: mujoco.MjModel, obj: mujoco.mjtObj, name: str) -> int:
+    i = int(mujoco.mj_name2id(model, obj, name))
+    if i < 0:
+        raise ValueError(f"{obj.name} '{name}' not found in model")
+    return i
+
+
+class MujocoAdapter:
+    def __init__(self, robot: RobotSpec, scene: str = "cubes", seed: int = 0):
+        self.robot = robot
+        self.scene = scene
+        built = build_scene(robot, scene, seed)
+        self.model = built.model
+        self.object_bodies = built.object_bodies
+        self.data = mujoco.MjData(self.model)
+        m = self.model
+        jids = [_id(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in robot.arm_joints]
+        self.arm_qadr = np.array([m.jnt_qposadr[j] for j in jids])
+        self.arm_vadr = np.array([m.jnt_dofadr[j] for j in jids])
+        self.arm_act = np.array([_id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, a) for a in robot.arm_actuators])
+        self.lower = np.array([m.jnt_range[j][0] for j in jids])
+        self.upper = np.array([m.jnt_range[j][1] for j in jids])
+        self.joint_types = [
+            "prismatic" if int(m.jnt_type[j]) == int(mujoco.mjtJoint.mjJNT_SLIDE) else "revolute" for j in jids
+        ]
+        self.site_id = _id(m, mujoco.mjtObj.mjOBJ_SITE, robot.ee_site)
+        g = robot.gripper
+        self.grip_act = _id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, g.actuator) if g else -1
+        self.grip_qadr = (
+            np.array([m.jnt_qposadr[_id(m, mujoco.mjtObj.mjOBJ_JOINT, j)] for j in g.joints])
+            if g
+            else np.array([], int)
+        )
+        self.object_ids = [_id(m, mujoco.mjtObj.mjOBJ_BODY, b) for b in self.object_bodies]
+        self.reset()
+
+    # ---- RobotAdapter -------------------------------------------------------
+    def connect(self) -> None:
+        pass  # in-process
+
+    def disconnect(self) -> None:
+        pass
+
+    def capabilities(self) -> Capabilities:
+        r = self.robot
+        joints = tuple(
+            JointInfo(n, t, float(lo), float(hi), float(v))
+            for n, t, lo, hi, v in zip(r.arm_joints, self.joint_types, self.lower, self.upper, r.max_joint_velocity)
+        )
+        return Capabilities(
+            robot_id=r.id,
+            backend="mujoco",
+            simulated=True,
+            arm_joints=joints,
+            has_gripper=r.gripper is not None,
+            ee_site=r.ee_site,
+            ik_mode=r.ik_mode,
+            optional=frozenset({"contact_sensing", "object_poses"}),
+        )
+
+    def get_state(self) -> RobotState:
+        d = self.data
+        quat = np.empty(4)
+        mujoco.mju_mat2Quat(quat, d.site_xmat[self.site_id])
+        return RobotState(
+            time=float(d.time),
+            q=d.qpos[self.arm_qadr].copy(),
+            qd=d.qvel[self.arm_vadr].copy(),
+            gripper_q=d.qpos[self.grip_qadr].copy(),
+            ee_pos=d.site_xpos[self.site_id].copy(),
+            ee_quat=quat,
+        )
+
+    def set_joint_targets(self, q: NDArray[np.float64]) -> None:
+        self.data.ctrl[self.arm_act] = q
+
+    def set_gripper(self, opening: float) -> None:
+        g = self.robot.gripper
+        if g is None:
+            return
+        o = float(np.clip(opening, 0.0, 1.0))
+        self.data.ctrl[self.grip_act] = g.ctrl_closed + o * (g.ctrl_open - g.ctrl_closed)
+
+    def reset(self) -> None:
+        """Deterministic reset: qpos0 for objects, registry home for the arm, zero velocity."""
+        mujoco.mj_resetData(self.model, self.data)
+        home = np.array(self.robot.home)
+        self.data.qpos[self.arm_qadr] = home
+        self.set_joint_targets(home)
+        self.set_gripper(self.robot.gripper_home)
+        mujoco.mj_forward(self.model, self.data)
+
+    def stop(self) -> None:
+        """Hold the current measured position."""
+        self.set_joint_targets(self.data.qpos[self.arm_qadr].copy())
+
+    def observations(self) -> dict[str, object]:
+        d = self.data
+        return {
+            "object_poses": {
+                name: (d.xpos[i].tolist(), d.xquat[i].tolist()) for name, i in zip(self.object_bodies, self.object_ids)
+            },
+            "contacts": int(d.ncon),
+        }
+
+    # ---- simulation-only ----------------------------------------------------
+    def step(self, n: int) -> None:
+        mujoco.mj_step(self.model, self.data, nstep=n)
+
+    def body_poses(self) -> NDArray[np.float64]:
+        """(nbody, 7): position [m] + quaternion (w,x,y,z), world frame."""
+        return np.hstack([self.data.xpos, self.data.xquat])

@@ -1,0 +1,208 @@
+"""Robot runtime: control intent -> validation -> IK -> velocity-limited setpoints -> adapter.
+
+Synchronous and clock-free so it can be unit-tested deterministically; the async
+server drives `tick()` at `control_dt` against the wall clock.
+
+Setpoint pipeline (arm joints):
+    goal_q   - latest validated target (from joint UI or IK), clamped to limits
+    cmd_q    - goal_q after per-joint velocity limiting at control rate
+    ctrl     - cmd_q written to the position actuators each control tick
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+import mujoco
+import numpy as np
+from numpy.typing import NDArray
+
+from openteleop.adapters.mujoco_sim import MujocoAdapter
+from openteleop.kinematics.ik import IkResult, IkSolver
+from openteleop.robots.registry import RobotSpec, get_robot
+from openteleop.safety.limits import CommandRejected, clamp_to_limits, clamp_to_workspace, rate_limit
+
+GRIPPER_MAX_RATE = 2.0  # [1/s] normalised opening per second
+
+
+@dataclass
+class IkReport:
+    seq: int
+    result: IkResult
+    target_pos: NDArray[np.float64]
+    target_quat: NDArray[np.float64] | None
+    workspace_clamped: bool
+
+
+class Runtime:
+    def __init__(self, robot_id: str = "so101", scene: str = "cubes", control_dt: float = 0.01):
+        self.control_dt = control_dt
+        self.load(robot_id, scene)
+
+    # ---- lifecycle ----------------------------------------------------------
+    def load(self, robot_id: str, scene: str) -> None:
+        robot: RobotSpec = get_robot(robot_id)
+        self.robot = robot
+        self.scene = scene
+        self.adapter = MujocoAdapter(robot, scene)
+        m = self.adapter.model
+        n = round(self.control_dt / m.opt.timestep)
+        if n < 1 or abs(n * m.opt.timestep - self.control_dt) > 1e-9:
+            raise ValueError(f"control_dt {self.control_dt} not a multiple of timestep {m.opt.timestep}")
+        self.substeps = n
+        self.ik = IkSolver(m, robot.ee_site, robot.arm_joints)
+        self.vmax = np.array(robot.max_joint_velocity)
+        self.ws_lo = np.array(robot.workspace_min)
+        self.ws_hi = np.array(robot.workspace_max)
+        self.armed = False
+        self.reset()
+
+    def reset(self) -> None:
+        self.adapter.reset()
+        home = np.array(self.robot.home)
+        self.goal_q = home.copy()
+        self.cmd_q = home.copy()
+        self.gripper_goal = self.robot.gripper_home
+        self.gripper_cmd = self.robot.gripper_home
+        self.last_ik: IkReport | None = None
+        self.last_cmd_seq = -1
+
+    # ---- commands (all raise CommandRejected on invalid input) -------------
+    def _require_armed(self) -> None:
+        if not self.armed:
+            raise CommandRejected("not_armed", "motion commands require the robot to be armed")
+
+    def set_armed(self, armed: bool) -> None:
+        if armed and not self.armed:
+            # Re-arm from the current measured state: never resume an old goal.
+            q = self.adapter.get_state().q
+            self.goal_q = q.copy()
+            self.cmd_q = q.copy()
+        self.armed = armed
+
+    def stop(self) -> None:
+        """Stop motion: disarm and hold the measured configuration."""
+        self.armed = False
+        q = self.adapter.get_state().q
+        self.goal_q = q.copy()
+        self.cmd_q = q.copy()
+        self.gripper_goal = self.gripper_cmd
+        self.adapter.stop()
+
+    def joint_targets(self, seq: int, targets: dict[str, float]) -> bool:
+        self._require_armed()
+        unknown = set(targets) - set(self.robot.arm_joints)
+        if unknown:
+            raise CommandRejected("unknown_joint", f"unknown joint(s): {sorted(unknown)}")
+        q = self.goal_q.copy()
+        for i, name in enumerate(self.robot.arm_joints):
+            if name in targets:
+                q[i] = targets[name]
+        c = clamp_to_limits(q, self.adapter.lower, self.adapter.upper)
+        self.goal_q = c.value
+        self.last_cmd_seq = seq
+        return c.clamped
+
+    def cartesian_target(self, seq: int, pos: list[float], quat: list[float] | None) -> IkReport:
+        self._require_armed()
+        c = clamp_to_workspace(np.asarray(pos, float), self.ws_lo, self.ws_hi)
+        q_target = None
+        if quat is not None and self.robot.ik_mode == "pose":
+            q_target = np.asarray(quat, float)
+        self.ik.set_context(self.adapter.data.qpos)
+        res = self.ik.solve(self.goal_q, c.value, q_target)
+        if res.status == "invalid":
+            raise CommandRejected("ik_invalid", "IK rejected the target (non-finite or degenerate)")
+        # Converged or best-effort (closest reachable) solution; unreachable is reported, never hidden.
+        self.goal_q = clamp_to_limits(res.q, self.adapter.lower, self.adapter.upper).value
+        self.last_cmd_seq = seq
+        self.last_ik = IkReport(seq, res, c.value, q_target, c.clamped)
+        return self.last_ik
+
+    def gripper(self, seq: int, opening: float) -> None:
+        self._require_armed()
+        if self.robot.gripper is None:
+            raise CommandRejected("no_gripper", f"{self.robot.id} has no gripper")
+        if not np.isfinite(opening):
+            raise CommandRejected("non_finite", "gripper opening is not finite")
+        self.gripper_goal = float(np.clip(opening, 0.0, 1.0))
+        self.last_cmd_seq = seq
+
+    # ---- control loop -------------------------------------------------------
+    def tick(self) -> None:
+        dt = self.control_dt
+        self.cmd_q = rate_limit(self.cmd_q, self.goal_q, self.vmax, dt)
+        self.adapter.set_joint_targets(self.cmd_q)
+        g = float(np.clip(self.gripper_goal - self.gripper_cmd, -GRIPPER_MAX_RATE * dt, GRIPPER_MAX_RATE * dt))
+        self.gripper_cmd += g
+        self.adapter.set_gripper(self.gripper_cmd)
+        self.adapter.step(self.substeps)
+
+    # ---- telemetry ----------------------------------------------------------
+    def capabilities_dict(self) -> dict[str, Any]:
+        caps = self.adapter.capabilities()
+        r = self.robot
+        return {
+            "robot_id": r.id,
+            "display_name": r.display_name,
+            "description": r.description,
+            "source": r.source,
+            "license": r.license,
+            "backend": caps.backend,
+            "simulated": caps.simulated,
+            "scene": self.scene,
+            "topology": r.topology,
+            "control_modes": list(r.control_modes),
+            "ik_mode": r.ik_mode,
+            "ee_site": r.ee_site,
+            # Body carrying the EE site: the frontend makes this subtree draggable.
+            "ee_body": mujoco.mj_id2name(
+                self.adapter.model, mujoco.mjtObj.mjOBJ_BODY, int(self.adapter.model.site_bodyid[self.adapter.site_id])
+            ),
+            "home": list(r.home),
+            "joints": [j.__dict__ for j in caps.arm_joints],
+            "gripper": None if r.gripper is None else {"joints": list(r.gripper.joints), "home": r.gripper_home},
+            "workspace": {"min": list(r.workspace_min), "max": list(r.workspace_max)},
+            "sensors": list(r.sensors),
+            "optional": sorted(caps.optional),
+            "notes": list(r.notes),
+            "timing": {
+                "physics_dt": float(self.adapter.model.opt.timestep),
+                "control_dt": self.control_dt,
+            },
+        }
+
+    def snapshot(self) -> dict[str, Any]:
+        s = self.adapter.get_state()
+        obs = self.adapter.observations()
+        ik = None
+        if self.last_ik is not None:
+            r = self.last_ik.result
+            ik = {
+                "seq": self.last_ik.seq,
+                "status": r.status,
+                "position_error": r.position_error,
+                "orientation_error": r.orientation_error,
+                "iterations": r.iterations,
+                "at_joint_limit": r.at_joint_limit,
+                "workspace_clamped": self.last_ik.workspace_clamped,
+                "target_pos": self.last_ik.target_pos.tolist(),
+                "target_quat": None if self.last_ik.target_quat is None else self.last_ik.target_quat.tolist(),
+            }
+        return {
+            "type": "state",
+            "robot_id": self.robot.id,
+            "sim_time": s.time,
+            "armed": self.armed,
+            "last_cmd_seq": self.last_cmd_seq,
+            "q": s.q.tolist(),
+            "qd": s.qd.tolist(),
+            "q_cmd": self.cmd_q.tolist(),
+            "q_goal": self.goal_q.tolist(),
+            "gripper": {"q": s.gripper_q.tolist(), "cmd": self.gripper_cmd, "goal": self.gripper_goal},
+            "ee": {"pos": s.ee_pos.tolist(), "quat": s.ee_quat.tolist()},
+            "ik": ik,
+            "contacts": obs["contacts"],
+            "bodies": np.round(self.adapter.body_poses(), 6).ravel().tolist(),
+        }

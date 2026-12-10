@@ -1,0 +1,15 @@
+# Python
+backend/.venv/
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+# Node
+node_modules/
+apps/web/dist/
+*.tsbuildinfo
+# Fetched vendor assets (see scripts/fetch_assets.sh, pinned commit)
+robots/_vendor/
+# OS
+.DS_Store
