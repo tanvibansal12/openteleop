@@ -9,6 +9,7 @@ import { EeFrame } from './EeFrame'
 import { WorkspaceBox } from './WorkspaceBox'
 import { streamTarget } from './targetSender'
 import { EpisodePath } from './EpisodePath'
+import { ViewBasisTracker } from './viewBasis'
 import { useTeleop } from '../stores/teleop'
 
 // MuJoCo convention: +Z up. Must be set before any camera/control is created.
@@ -98,6 +99,7 @@ function Scene({ rotate }: { rotate: boolean }) {
       <RobotModel onEePointerDown={onEeDown} />
       <EeFrame size={0.12 * scale} />
       <EpisodePath />
+      <ViewBasisTracker />
       {mode !== 'joint' && !replaying && <TargetGizmo rotate={rotate} />}
       {mode !== 'joint' && <WorkspaceBox />}
       <OrbitControls ref={orbit} makeDefault enableDamping={false} enabled={!eeDragging} />

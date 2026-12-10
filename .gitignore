@@ -14,3 +14,6 @@ robots/_vendor/
 # OS
 .DS_Store
 data/
+# Generated / fetched (see scripts)
+apps/web/public/mediapipe/
+apps/web/public/models/

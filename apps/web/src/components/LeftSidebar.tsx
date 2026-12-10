@@ -5,6 +5,7 @@ const MODES: { id: ControlMode; label: string; hint: string }[] = [
   { id: 'direct', label: 'Direct manipulation', hint: 'Drag the end effector; IK in the loop' },
   { id: 'joint', label: 'Joint control', hint: 'Per-joint position targets' },
   { id: 'cartesian', label: 'Cartesian jog', hint: 'Incremental moves + keyboard' },
+  { id: 'webcam', label: 'Webcam hand tracking', hint: 'MediaPipe, runs locally in the browser' },
 ]
 
 export function LeftSidebar() {
@@ -40,7 +41,6 @@ export function LeftSidebar() {
             <span>{m.label}</span>
           </button>
         ))}
-        <div className="list-item disabled" title="Planned (MediaPipe, local)"><span>Webcam hand tracking</span><span className="dim">planned</span></div>
       </section>
       <section className="panel">
         <header>Backend</header>

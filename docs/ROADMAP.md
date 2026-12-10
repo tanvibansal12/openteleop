@@ -47,9 +47,13 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
 ## M5 — Input methods
 
 - ✅ Keyboard Cartesian jog + gripper toggle + stop (`W/S A/D Q/E`, `G`, `Space`).
-- ☐ Webcam hand tracking (MediaPipe, in-browser): relative motion, scaling, One-Euro filtering,
-  pinch-to-grip, clutch gesture, calibration, tracking-loss → hold. Acceptance: tracking loss stops
-  motion within one control period; no absolute depth claims.
+- ✅ Webcam hand tracking (MediaPipe, in-browser, offline): relative clutched mapping, motion
+  scaling, One Euro filtering, pinch-to-grip, fist clutch, calibration, relative depth cue (optional),
+  tracking-loss → hold at measured pose ([HANDTRACKING.md](HANDTRACKING.md)).
+  *10 vitest tests on synthetic landmark streams; browser: local model load, 5–7 ms GPU inference,
+  synthetic-landmark end-to-end run through the real controller.* **Not yet tested with a real hand
+  on a real webcam; thresholds untuned.**
+- ☐ Bimanual hand tracking, finger retargeting for dexterous hands.
 - ☐ Gamepad (browser Gamepad API) through the same intent pipeline.
 - ☐ Velocity-mode intents for continuous inputs (makes the watchdog meaningful for streaming).
 
@@ -80,8 +84,8 @@ See [EPISODES.md](EPISODES.md).
 
 ## M7 — Release
 
-- ☐ CI (pytest, ruff, mypy, tsc, oxlint, vite build).
-- ☐ Frontend unit tests (protocol/type drift, model loader).
+- ☐ CI (pytest, ruff, mypy, tsc, oxlint, vitest, vite build).
+- ✅ Frontend unit tests (vitest) for hand teleop. ☐ Protocol/type drift, model loader.
 - ☐ Protocol schema generated from one source (pydantic → JSON Schema → TS).
 - ☐ Demo recording, CONTRIBUTING.md.
 

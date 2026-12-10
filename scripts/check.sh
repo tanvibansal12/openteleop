@@ -10,4 +10,5 @@ cd "$ROOT/backend"
 cd "$ROOT/apps/web"
 npx tsc -b
 npm run lint
-npx vite build --logLevel warn
+npx vitest run
+npm run build -- --logLevel warn

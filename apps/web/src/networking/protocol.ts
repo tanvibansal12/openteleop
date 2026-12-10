@@ -150,7 +150,7 @@ export type ServerMsg =
   | StateMsg
 
 /** Input-device tag recorded with each action (server pattern: ^[a-z0-9_]+$). */
-export type InputSource = 'gizmo' | 'ee_drag' | 'keyboard' | 'jog' | 'joint_slider' | 'joint_home' | 'gripper_ui'
+export type InputSource = 'gizmo' | 'ee_drag' | 'keyboard' | 'jog' | 'joint_slider' | 'joint_home' | 'gripper_ui' | 'webcam'
 
 export type ClientCommand =
   | { type: 'hello'; protocol: string }

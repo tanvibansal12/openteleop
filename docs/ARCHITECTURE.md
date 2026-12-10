@@ -141,6 +141,8 @@ apps/web/src/
   robots/       modelLoader.ts (MjModel geometry → Three.js)
   workspace/    Viewport, RobotModel, TargetGizmo, EeFrame, WorkspaceBox
   controls/     JointPanel, GripperPanel, CartesianPanel, IkPanel, keyboard
+  handtracking/ oneEuro, gestures, handTeleop (pure state machine + tests), mediapipe,
+                webcamController, WebcamPanel
   recording/    RecordingControls, EpisodeList, PlaybackBar, TrajectoryPlot, api.ts
   tasks/        TaskPanel
   components/   TopBar, LeftSidebar, RightSidebar, BottomBar

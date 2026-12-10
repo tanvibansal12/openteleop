@@ -2,7 +2,7 @@ import { create } from 'zustand'
 import type { ConnStatus } from '../networking/connection'
 import type { Capabilities, ClientCommand, EpisodeSummary, RobotSummary, StateMsg, TaskSummary, Trajectory, Vec3, QuatWXYZ } from '../networking/protocol'
 
-export type ControlMode = 'direct' | 'joint' | 'cartesian'
+export type ControlMode = 'direct' | 'joint' | 'cartesian' | 'webcam'
 
 export interface LogEntry {
   t: number
