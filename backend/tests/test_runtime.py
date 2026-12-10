@@ -60,14 +60,17 @@ def test_velocity_limit_respected_per_tick(rt: Runtime) -> None:
 
 def test_cartesian_target_reached_in_simulation(rt: Runtime) -> None:
     rt.set_armed(True)
-    p0 = rt.adapter.get_state().ee_pos
+    p0 = rt.adapter.get_state().ee_pos[0]
     target = p0 + np.array([0.0, 0.03, -0.02])
     rep = rt.cartesian_target(1, target.tolist(), None)
     assert rep.result.status == "converged"
     for _ in range(300):
         rt.tick()
-    # Steady-state error includes position-servo error under gravity; 1 cm bound in sim.
-    assert np.linalg.norm(rt.adapter.get_state().ee_pos - target) < 0.01
+    # Steady-state error = position-servo compliance under gravity. SO-101 / Panda (gravcomp): < 1 cm.
+    # ALOHA: Menagerie's system-identified P gains without gravity compensation sag ~16 mm in z
+    # (elbow / wrist_angle steady-state error ~0.021 / 0.026 rad, measured); bound at 2 cm.
+    tol = {"aloha": 0.02}.get(rt.robot.id, 0.01)
+    assert np.linalg.norm(rt.adapter.get_state().ee_pos[0] - target) < tol
 
 
 def test_unreachable_cartesian_reported(rt: Runtime) -> None:

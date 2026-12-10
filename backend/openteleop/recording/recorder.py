@@ -44,10 +44,11 @@ class Recorder:
             "control_dt": rt.control_dt,
             "physics_dt": float(m.opt.timestep),
             "initial_control_mode": control_mode,
+            "arms": [a.id for a in rt.robot.arms],
             "arm_joints": list(rt.robot.arm_joints),
-            "gripper_joints": list(rt.robot.gripper.joints) if rt.robot.gripper else [],
+            "gripper_joints": [j for a in rt.robot.arms if a.gripper for j in a.gripper.joints],
+            "ee_sites": [a.ee_site for a in rt.robot.arms],
             "objects": list(a.object_bodies),
-            "ee_site": rt.robot.ee_site,
             "frames": "world: MuJoCo world, +Z up, robot base at origin; quaternions (w,x,y,z)",
             "fields": FIELDS,
             "disclaimer": "Simulated teleoperation data. Not validated for real-world policy training.",
@@ -76,7 +77,7 @@ class Recorder:
         a = rt.adapter
         d = a.data
         s = a.get_state()
-        ik = rt.last_ik
+        arm_ids = [a.id for a in rt.robot.arms]
         r = self.rows
         r["t"].append(float(d.time) - self.t0)
         r["wall_time"].append(time.time() * 1000.0)
@@ -85,7 +86,7 @@ class Recorder:
         r["ctrl"].append(d.ctrl.copy())
         r["action_q"].append(rt.cmd_q.copy())
         r["action_q_goal"].append(rt.goal_q.copy())
-        r["action_gripper"].append(rt.gripper_cmd)
+        r["action_gripper"].append(rt.gripper_cmd.copy())
         r["obs_q"].append(s.q)
         r["obs_qd"].append(s.qd)
         r["obs_gripper_q"].append(s.gripper_q)
@@ -95,8 +96,9 @@ class Recorder:
         r["object_quat"].append(d.xquat[a.object_ids].copy())
         r["object_contact_force"].append(a.object_contact_forces())
         r["n_contacts"].append(int(d.ncon))
-        r["ik_status"].append(0 if ik is None else _IK_CODE.get(ik.result.status, 0))
-        r["ik_position_error"].append(np.nan if ik is None else ik.result.position_error)
+        iks = [rt.last_ik.get(a) for a in arm_ids]
+        r["ik_status"].append([0 if ik is None else _IK_CODE.get(ik.result.status, 0) for ik in iks])
+        r["ik_position_error"].append([np.nan if ik is None else ik.result.position_error for ik in iks])
         r["armed"].append(int(rt.armed))
         src = rt.last_source or "none"
         if src not in self.sources:

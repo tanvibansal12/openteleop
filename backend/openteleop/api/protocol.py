@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-PROTOCOL_VERSION = "0.3"
+PROTOCOL_VERSION = "0.4"
 
 
 class _Msg(BaseModel):
@@ -64,6 +64,7 @@ class JointTargets(_Msg):
 class CartesianTarget(_Msg):
     type: Literal["cartesian_target"]
     source: Source | None = None
+    arm: Source | None = None  # arm id (capabilities.arms[].id); None = first arm
     frame: Literal["world"] = "world"
     position: Annotated[list[float], Field(min_length=3, max_length=3)]
     quaternion: Annotated[list[float], Field(min_length=4, max_length=4)] | None = None
@@ -77,6 +78,7 @@ class CartesianTarget(_Msg):
 class Gripper(_Msg):
     type: Literal["gripper"]
     source: Source | None = None
+    arm: Source | None = None
     opening: float = Field(ge=0.0, le=1.0)  # 0 closed, 1 open
 
 

@@ -3,6 +3,9 @@
 Synchronous and clock-free so it can be unit-tested deterministically; the async
 server drives `tick()` at `control_dt` against the wall clock.
 
+One flat joint vector covers all arms (registry order); IK, end effectors, targets and
+grippers are per arm (`arm` id, default: the first arm).
+
 Setpoint pipeline (arm joints):
     goal_q   - latest validated target (from joint UI or IK), clamped to limits
     cmd_q    - goal_q after per-joint velocity limiting at control rate
@@ -23,7 +26,7 @@ from openteleop.kinematics.ik import IkResult, IkSolver
 from openteleop.recording.episode import Episode
 from openteleop.recording.playback import Playback, PlaybackMode
 from openteleop.recording.recorder import Recorder
-from openteleop.robots.registry import RobotSpec, get_robot
+from openteleop.robots.registry import ArmSpec, RobotSpec, get_robot
 from openteleop.safety.limits import CommandRejected, clamp_to_limits, clamp_to_workspace, rate_limit
 from openteleop.tasks.tasks import TASKS, TaskMonitor
 
@@ -64,7 +67,7 @@ class Runtime:
         if n < 1 or abs(n * m.opt.timestep - self.control_dt) > 1e-9:
             raise ValueError(f"control_dt {self.control_dt} not a multiple of timestep {m.opt.timestep}")
         self.substeps = n
-        self.ik = IkSolver(m, robot.ee_site, robot.arm_joints)
+        self.ik = {a.id: IkSolver(m, a.ee_site, a.joints) for a in robot.arms}
         self.vmax = np.array(robot.max_joint_velocity)
         self.ws_lo = np.array(robot.workspace_min)
         self.ws_hi = np.array(robot.workspace_max)
@@ -81,9 +84,9 @@ class Runtime:
         home = np.array(self.robot.home)
         self.goal_q = home.copy()
         self.cmd_q = home.copy()
-        self.gripper_goal = self.robot.gripper_home
-        self.gripper_cmd = self.robot.gripper_home
-        self.last_ik: IkReport | None = None
+        self.gripper_goal = np.array([a.gripper_home for a in self.robot.arms])
+        self.gripper_cmd = self.gripper_goal.copy()
+        self.last_ik: dict[str, IkReport] = {}
         self.last_cmd_seq = -1
         self.last_source: str | None = None
 
@@ -117,7 +120,7 @@ class Runtime:
         q = self.adapter.get_state().q
         self.goal_q = q.copy()
         self.cmd_q = q.copy()
-        self.gripper_goal = self.gripper_cmd
+        self.gripper_goal = self.gripper_cmd.copy()
         self.adapter.stop()
 
     def joint_targets(self, seq: int, targets: dict[str, float], source: str | None = None) -> bool:
@@ -135,33 +138,49 @@ class Runtime:
         self.last_cmd_seq = seq
         return c.clamped
 
+    def _arm(self, arm: str | None) -> tuple[int, ArmSpec]:
+        try:
+            a = self.robot.arm(arm)
+        except KeyError as e:
+            raise CommandRejected("unknown_arm", str(e)) from e
+        return self.robot.arms.index(a), a
+
     def cartesian_target(
-        self, seq: int, pos: list[float], quat: list[float] | None, source: str | None = None
+        self,
+        seq: int,
+        pos: list[float],
+        quat: list[float] | None,
+        source: str | None = None,
+        arm: str | None = None,
     ) -> IkReport:
         self._require_armed()
+        _, a = self._arm(arm)
         self.last_source = source or "cartesian"
         c = clamp_to_workspace(np.asarray(pos, float), self.ws_lo, self.ws_hi)
         q_target = None
-        if quat is not None and self.robot.ik_mode == "pose":
+        if quat is not None and a.ik_mode == "pose":
             q_target = np.asarray(quat, float)
-        self.ik.set_context(self.adapter.data.qpos)
-        res = self.ik.solve(self.goal_q, c.value, q_target)
+        sl = self.adapter.arm_slices[a.id]
+        ik = self.ik[a.id]
+        ik.set_context(self.adapter.data.qpos)
+        res = ik.solve(self.goal_q[sl], c.value, q_target)
         if res.status == "invalid":
             raise CommandRejected("ik_invalid", "IK rejected the target (non-finite or degenerate)")
         # Converged or best-effort (closest reachable) solution; unreachable is reported, never hidden.
-        self.goal_q = clamp_to_limits(res.q, self.adapter.lower, self.adapter.upper).value
+        self.goal_q[sl] = clamp_to_limits(res.q, self.adapter.lower[sl], self.adapter.upper[sl]).value
         self.last_cmd_seq = seq
-        self.last_ik = IkReport(seq, res, c.value, q_target, c.clamped)
-        return self.last_ik
+        self.last_ik[a.id] = IkReport(seq, res, c.value, q_target, c.clamped)
+        return self.last_ik[a.id]
 
-    def gripper(self, seq: int, opening: float, source: str | None = None) -> None:
+    def gripper(self, seq: int, opening: float, source: str | None = None, arm: str | None = None) -> None:
         self._require_armed()
+        i, a = self._arm(arm)
         self.last_source = source or "gripper"
-        if self.robot.gripper is None:
-            raise CommandRejected("no_gripper", f"{self.robot.id} has no gripper")
+        if a.gripper is None:
+            raise CommandRejected("no_gripper", f"{self.robot.id}/{a.id} has no gripper")
         if not np.isfinite(opening):
             raise CommandRejected("non_finite", "gripper opening is not finite")
-        self.gripper_goal = float(np.clip(opening, 0.0, 1.0))
+        self.gripper_goal[i] = float(np.clip(opening, 0.0, 1.0))
         self.last_cmd_seq = seq
 
     # ---- control loop -------------------------------------------------------
@@ -172,9 +191,10 @@ class Runtime:
         dt = self.control_dt
         self.cmd_q = rate_limit(self.cmd_q, self.goal_q, self.vmax, dt)
         self.adapter.set_joint_targets(self.cmd_q)
-        g = float(np.clip(self.gripper_goal - self.gripper_cmd, -GRIPPER_MAX_RATE * dt, GRIPPER_MAX_RATE * dt))
-        self.gripper_cmd += g
-        self.adapter.set_gripper(self.gripper_cmd)
+        self.gripper_cmd = rate_limit(
+            self.gripper_cmd, self.gripper_goal, np.full(len(self.gripper_cmd), GRIPPER_MAX_RATE), dt
+        )
+        self.adapter.set_grippers(self.gripper_cmd)
         self.adapter.step(self.substeps)
         if self.recorder is not None:
             self.recorder.sample(self)
@@ -291,6 +311,23 @@ class Runtime:
     def capabilities_dict(self) -> dict[str, Any]:
         caps = self.adapter.capabilities()
         r = self.robot
+        m = self.adapter.model
+        arms = []
+        for a, sid in zip(r.arms, self.adapter.site_ids):
+            arms.append(
+                {
+                    "id": a.id,
+                    "joints": list(a.joints),
+                    "home": list(a.home),
+                    "ik_mode": a.ik_mode,
+                    "ee_site": a.ee_site,
+                    # Body carrying the EE site: the frontend makes this subtree draggable.
+                    "ee_body": mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, int(m.site_bodyid[sid])),
+                    "gripper": None
+                    if a.gripper is None
+                    else {"joints": list(a.gripper.joints), "home": a.gripper_home},
+                }
+            )
         return {
             "robot_id": r.id,
             "display_name": r.display_name,
@@ -302,15 +339,9 @@ class Runtime:
             "scene": self.scene,
             "topology": r.topology,
             "control_modes": list(r.control_modes),
-            "ik_mode": r.ik_mode,
-            "ee_site": r.ee_site,
-            # Body carrying the EE site: the frontend makes this subtree draggable.
-            "ee_body": mujoco.mj_id2name(
-                self.adapter.model, mujoco.mjtObj.mjOBJ_BODY, int(self.adapter.model.site_bodyid[self.adapter.site_id])
-            ),
+            "arms": arms,
             "home": list(r.home),
             "joints": [j.__dict__ for j in caps.arm_joints],
-            "gripper": None if r.gripper is None else {"joints": list(r.gripper.joints), "home": r.gripper_home},
             "workspace": {"min": list(r.workspace_min), "max": list(r.workspace_max)},
             "sensors": list(r.sensors),
             "optional": sorted(caps.optional),
@@ -321,32 +352,32 @@ class Runtime:
             },
         }
 
-    def _commanded(self) -> tuple[list[float], list[float], float, float]:
+    def _commanded(self) -> tuple[list[float], list[float], list[float], list[float]]:
         """(q_cmd, q_goal, gripper_cmd, gripper_goal); during playback, the episode's recorded actions."""
         pb = self.playback
         if pb is not None and pb.n:
             a, i = pb.ep.arrays, pb.i
-            g = float(a["action_gripper"][i])
+            g = np.atleast_1d(a["action_gripper"][i]).tolist()
             return a["action_q"][i].tolist(), a["action_q_goal"][i].tolist(), g, g
-        return self.cmd_q.tolist(), self.goal_q.tolist(), self.gripper_cmd, self.gripper_goal
+        return self.cmd_q.tolist(), self.goal_q.tolist(), self.gripper_cmd.tolist(), self.gripper_goal.tolist()
 
     def snapshot(self) -> dict[str, Any]:
         s = self.adapter.get_state()
         q_cmd, q_goal, g_cmd, g_goal = self._commanded()
         obs = self.adapter.observations()
-        ik = None
-        if self.last_ik is not None:
-            r = self.last_ik.result
-            ik = {
-                "seq": self.last_ik.seq,
+        ik = {}
+        for arm_id, rep_ in self.last_ik.items():
+            r = rep_.result
+            ik[arm_id] = {
+                "seq": rep_.seq,
                 "status": r.status,
                 "position_error": r.position_error,
                 "orientation_error": r.orientation_error,
                 "iterations": r.iterations,
                 "at_joint_limit": r.at_joint_limit,
-                "workspace_clamped": self.last_ik.workspace_clamped,
-                "target_pos": self.last_ik.target_pos.tolist(),
-                "target_quat": None if self.last_ik.target_quat is None else self.last_ik.target_quat.tolist(),
+                "workspace_clamped": rep_.workspace_clamped,
+                "target_pos": rep_.target_pos.tolist(),
+                "target_quat": None if rep_.target_quat is None else rep_.target_quat.tolist(),
             }
         return {
             "type": "state",
@@ -359,7 +390,10 @@ class Runtime:
             "q_cmd": q_cmd,
             "q_goal": q_goal,
             "gripper": {"q": s.gripper_q.tolist(), "cmd": g_cmd, "goal": g_goal},
-            "ee": {"pos": s.ee_pos.tolist(), "quat": s.ee_quat.tolist()},
+            "ee": [
+                {"arm": a.id, "pos": s.ee_pos[i].tolist(), "quat": s.ee_quat[i].tolist()}
+                for i, a in enumerate(self.robot.arms)
+            ],
             "ik": ik,
             "contacts": obs["contacts"],
             "recording": None

@@ -3,12 +3,17 @@
 Success is evaluated every control tick from simulator state only (no operator input),
 so the same episode always gets the same verdict.
 
-pick_place_red: move the red cube (cube_0) into the robot's place zone and let go.
+pick_place_red (single-arm robots): move the red cube (cube_0) into the place zone, let go.
+handover_red (multi-arm robots): same goal, and every arm must have touched the cube during
+  the attempt. On ALOHA the geometry forces a handover anyway (cube only reachable by the left
+  arm, zone only by the right); the explicit check keeps the verdict independent of that.
+
   Success when ALL hold continuously for `dwell_s`:
     in_zone   cube centre (x, y) inside the zone square
     resting   cube centre height within `rest_tolerance` of its half-size (on the surface)
               and linear speed < `rest_speed`
     released  no contact between the cube and any robot geom
+    all_arms  (handover only) each arm has contacted the cube at some point since task start
   Failure on timeout (sim time) or when the operator aborts / resets / switches robot.
 """
 
@@ -39,9 +44,12 @@ class TaskSpec:
     dwell_s: float = 0.5
     rest_tolerance: float = 0.003  # [m]
     rest_speed: float = 0.02  # [m/s]
+    require_all_arms: bool = False
+    min_arms: int = 1
+    max_arms: int = 1
 
     def available_for(self, robot: RobotSpec) -> bool:
-        return robot.place_zone is not None
+        return robot.place_zone is not None and self.min_arms <= len(robot.arms) <= self.max_arms
 
     def criteria(self, robot: RobotSpec) -> dict[str, Any]:
         assert robot.place_zone is not None
@@ -58,6 +66,17 @@ TASKS: dict[str, TaskSpec] = {
             description="Pick up the red cube and set it down inside the green square. Release it there.",
             scene="pick_place",
             object="cube_0",
+        ),
+        TaskSpec(
+            id="handover_red",
+            title="Hand the red cube across and place it",
+            description="Pick up the red cube with one arm, hand it to the other arm, and set it down in the green square.",
+            scene="pick_place",
+            object="cube_0",
+            time_limit_s=180.0,
+            require_all_arms=True,
+            min_arms=2,
+            max_arms=8,
         ),
     )
 }
@@ -87,7 +106,14 @@ class TaskMonitor:
         self.status: TaskStatus = "running"
         self.end_reason: str | None = None
         self.dwell = 0.0
+        self.arm_geoms = {
+            arm: {g for g in range(m.ngeom) if int(m.geom_bodyid[g]) in bodies}
+            for arm, bodies in rt.adapter.arm_bodies.items()
+        }
+        self.arms_contacted: set[str] = set()
         self.checks = {"in_zone": False, "resting": False, "released": False}
+        if spec.require_all_arms:
+            self.checks["all_arms"] = False
         self.episode_id: str | None = None
         self.last_elapsed = 0.0
 
@@ -112,15 +138,21 @@ class TaskMonitor:
         for k in range(d.ncon):
             c = d.contact[k]
             g1, g2 = int(c.geom1), int(c.geom2)
-            if (g1 in self.obj_geoms and g2 in self.robot_geoms) or (g2 in self.obj_geoms and g1 in self.robot_geoms):
-                touching = True
-                break
+            other = g2 if g1 in self.obj_geoms else g1 if g2 in self.obj_geoms else None
+            if other is None or other not in self.robot_geoms:
+                continue
+            touching = True
+            for arm, geoms in self.arm_geoms.items():
+                if other in geoms:
+                    self.arms_contacted.add(arm)
         self.checks = {
             "in_zone": bool(np.all(np.abs(p[:2] - self.zone_c) <= self.zone_h)),
             "resting": abs(float(p[2]) - self.robot.cube_half_size) < self.spec.rest_tolerance
             and speed < self.spec.rest_speed,
             "released": not touching,
         }
+        if self.spec.require_all_arms:
+            self.checks["all_arms"] = self.arms_contacted >= set(self.arm_geoms)
         self.dwell = self.dwell + rt.control_dt if all(self.checks.values()) else 0.0
         if self.dwell >= self.spec.dwell_s - 1e-9:
             self.finish("success", "task_success")
@@ -140,4 +172,5 @@ class TaskMonitor:
             "dwell": self.dwell,
             "dwell_required": self.spec.dwell_s,
             "episode_id": self.episode_id,
+            "arms_contacted": sorted(self.arms_contacted),
         }

@@ -25,18 +25,20 @@ fetch_hand_model() {
 }
 fetch_hand_model
 
-if [[ -f "$DEST/.commit" && "$(cat "$DEST/.commit")" == "$MENAGERIE_COMMIT" ]]; then
+DIRS=(robotstudio_so101 franka_emika_panda aloha)
+have_all() { for d in "${DIRS[@]}"; do [[ -d "$DEST/$d" ]] || return 1; done; }
+if [[ -f "$DEST/.commit" && "$(cat "$DEST/.commit")" == "$MENAGERIE_COMMIT" ]] && have_all; then
   echo "Menagerie assets already present at $MENAGERIE_COMMIT"; exit 0
 fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 git -C "$TMP" init -q
 git -C "$TMP" remote add origin https://github.com/google-deepmind/mujoco_menagerie.git
 git -C "$TMP" config core.sparseCheckout true
-printf 'robotstudio_so101/\nfranka_emika_panda/\n' > "$TMP/.git/info/sparse-checkout"
+printf '%s/\n' "${DIRS[@]}" > "$TMP/.git/info/sparse-checkout"
 git -C "$TMP" fetch -q --depth 1 --filter=blob:none origin "$MENAGERIE_COMMIT"
 git -C "$TMP" checkout -q FETCH_HEAD
 rm -rf "$DEST"; mkdir -p "$DEST"
-cp -R "$TMP/robotstudio_so101" "$TMP/franka_emika_panda" "$DEST/"
+for d in "${DIRS[@]}"; do cp -R "$TMP/$d" "$DEST/"; done
 echo "$MENAGERIE_COMMIT" > "$DEST/.commit"
 echo "Fetched Menagerie @ $MENAGERIE_COMMIT into $DEST"
 

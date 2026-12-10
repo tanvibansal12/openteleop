@@ -17,7 +17,7 @@ def _start(robot_id: str) -> tuple[Runtime, list[int], list[float] | None]:
     rt.set_armed(True)
     _hold(rt, 0.3)
     st = rt.adapter.get_state()
-    quat = st.ee_quat.tolist() if rt.robot.ik_mode == "pose" else None
+    quat = st.ee_quat[0].tolist() if rt.robot.arms[0].ik_mode == "pose" else None
     return rt, [0], quat
 
 
@@ -31,7 +31,7 @@ def _grasp_and_carry(rt: Runtime, seq: list[int], quat: list[float] | None, dest
     c0 = _cube(rt)
     up = np.array([0.0, 0.0, 0.08])
     rt.gripper(1, 1.0)
-    p = rt.adapter.get_state().ee_pos
+    p = rt.adapter.get_state().ee_pos[0]
     _move(rt, seq, p, c0 + up, quat, 1.5)
     _move(rt, seq, c0 + up, c0, quat, 1.0)
     seq[0] += 1

@@ -6,7 +6,7 @@ import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
-from openteleop.adapters.base import Capabilities, JointInfo, RobotState
+from openteleop.adapters.base import ArmInfo, Capabilities, JointInfo, RobotState
 from openteleop.robots.registry import RobotSpec
 from openteleop.simulation.scene import build_scene
 
@@ -18,6 +18,14 @@ def _id(model: mujoco.MjModel, obj: mujoco.mjtObj, name: str) -> int:
     return i
 
 
+def subtree_bodies(model: mujoco.MjModel, root: int) -> set[int]:
+    out = {root}
+    for b in range(root + 1, model.nbody):  # MuJoCo bodies are topologically ordered
+        if int(model.body_parentid[b]) in out:
+            out.add(b)
+    return out
+
+
 class MujocoAdapter:
     def __init__(self, robot: RobotSpec, scene: str = "cubes", seed: int = 0):
         self.robot = robot
@@ -27,7 +35,8 @@ class MujocoAdapter:
         self.object_bodies = built.object_bodies
         self.data = mujoco.MjData(self.model)
         m = self.model
-        jids = [_id(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in robot.arm_joints]
+        J = mujoco.mjtObj.mjOBJ_JOINT
+        jids = [_id(m, J, j) for j in robot.arm_joints]
         self.arm_qadr = np.array([m.jnt_qposadr[j] for j in jids])
         self.arm_vadr = np.array([m.jnt_dofadr[j] for j in jids])
         self.arm_act = np.array([_id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, a) for a in robot.arm_actuators])
@@ -36,14 +45,21 @@ class MujocoAdapter:
         self.joint_types = [
             "prismatic" if int(m.jnt_type[j]) == int(mujoco.mjtJoint.mjJNT_SLIDE) else "revolute" for j in jids
         ]
-        self.site_id = _id(m, mujoco.mjtObj.mjOBJ_SITE, robot.ee_site)
-        g = robot.gripper
-        self.grip_act = _id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, g.actuator) if g else -1
-        self.grip_qadr = (
-            np.array([m.jnt_qposadr[_id(m, mujoco.mjtObj.mjOBJ_JOINT, j)] for j in g.joints])
-            if g
-            else np.array([], int)
+        # Per arm: slice into the flat joint vector, EE site, gripper actuator, body subtree.
+        self.arm_ids = [a.id for a in robot.arms]
+        self.arm_slices: dict[str, slice] = {}
+        k = 0
+        for a in robot.arms:
+            self.arm_slices[a.id] = slice(k, k + len(a.joints))
+            k += len(a.joints)
+        self.site_ids = np.array([_id(m, mujoco.mjtObj.mjOBJ_SITE, a.ee_site) for a in robot.arms])
+        self.grip_act = [
+            (_id(m, mujoco.mjtObj.mjOBJ_ACTUATOR, a.gripper.actuator) if a.gripper else -1) for a in robot.arms
+        ]
+        self.grip_qadr = np.array(
+            [m.jnt_qposadr[_id(m, J, j)] for a in robot.arms if a.gripper for j in a.gripper.joints], dtype=int
         )
+        self.arm_bodies = {a.id: subtree_bodies(m, _id(m, mujoco.mjtObj.mjOBJ_BODY, a.root_body)) for a in robot.arms}
         self.object_ids = [_id(m, mujoco.mjtObj.mjOBJ_BODY, b) for b in self.object_bodies]
         self._obj_index = {b: i for i, b in enumerate(self.object_ids)}
         self._f6 = np.zeros(6)
@@ -62,47 +78,47 @@ class MujocoAdapter:
             JointInfo(n, t, float(lo), float(hi), float(v))
             for n, t, lo, hi, v in zip(r.arm_joints, self.joint_types, self.lower, self.upper, r.max_joint_velocity)
         )
+        arms = tuple(ArmInfo(a.id, a.joints, a.ee_site, a.ik_mode, a.gripper is not None) for a in r.arms)
         return Capabilities(
             robot_id=r.id,
             backend="mujoco",
             simulated=True,
             arm_joints=joints,
-            has_gripper=r.gripper is not None,
-            ee_site=r.ee_site,
-            ik_mode=r.ik_mode,
+            arms=arms,
             optional=frozenset({"contact_sensing", "object_poses"}),
         )
 
     def get_state(self) -> RobotState:
         d = self.data
-        quat = np.empty(4)
-        mujoco.mju_mat2Quat(quat, d.site_xmat[self.site_id])
+        quats = np.empty((len(self.site_ids), 4))
+        for i, sid in enumerate(self.site_ids):
+            mujoco.mju_mat2Quat(quats[i], d.site_xmat[sid])
         return RobotState(
             time=float(d.time),
             q=d.qpos[self.arm_qadr].copy(),
             qd=d.qvel[self.arm_vadr].copy(),
             gripper_q=d.qpos[self.grip_qadr].copy(),
-            ee_pos=d.site_xpos[self.site_id].copy(),
-            ee_quat=quat,
+            ee_pos=d.site_xpos[self.site_ids].copy(),
+            ee_quat=quats,
         )
 
     def set_joint_targets(self, q: NDArray[np.float64]) -> None:
         self.data.ctrl[self.arm_act] = q
 
-    def set_gripper(self, opening: float) -> None:
-        g = self.robot.gripper
-        if g is None:
-            return
-        o = float(np.clip(opening, 0.0, 1.0))
-        self.data.ctrl[self.grip_act] = g.ctrl_closed + o * (g.ctrl_open - g.ctrl_closed)
+    def set_grippers(self, openings: NDArray[np.float64]) -> None:
+        for a, act, o in zip(self.robot.arms, self.grip_act, openings):
+            if a.gripper is None:
+                continue
+            g = a.gripper
+            self.data.ctrl[act] = g.ctrl_closed + float(np.clip(o, 0.0, 1.0)) * (g.ctrl_open - g.ctrl_closed)
 
     def reset(self) -> None:
-        """Deterministic reset: qpos0 for objects, registry home for the arm, zero velocity."""
+        """Deterministic reset: qpos0 for objects, registry home for the arms, zero velocity."""
         mujoco.mj_resetData(self.model, self.data)
         home = np.array(self.robot.home)
         self.data.qpos[self.arm_qadr] = home
         self.set_joint_targets(home)
-        self.set_gripper(self.robot.gripper_home)
+        self.set_grippers(np.array([a.gripper_home for a in self.robot.arms]))
         mujoco.mj_forward(self.model, self.data)
 
     def stop(self) -> None:

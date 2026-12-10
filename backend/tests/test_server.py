@@ -25,8 +25,8 @@ def test_model_endpoints() -> None:
 def test_ws_control_roundtrip_and_stale_rejection() -> None:
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         welcome = _recv_until(ws, "welcome")
-        assert welcome["protocol"] == "0.3"
-        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.3"})
+        assert welcome["protocol"] == "0.4"
+        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.4"})
         ws.send_json({"type": "set_armed", "seq": 1, "armed": True})
         ws.send_json({"type": "joint_targets", "seq": 2, "targets": {"shoulder_pan": 0.3}})
         st = _recv_until(ws, "state")
@@ -98,7 +98,7 @@ def test_record_playback_export_over_api(tmp_path, monkeypatch) -> None:  # type
 
         # Strict parse: browsers reject NaN/Infinity, so the export must never contain them.
         full = json.loads(c.get(f"/api/episodes/{eid}/export.json").content, parse_constant=_strict)
-        assert full["arrays"]["ik_position_error"][0] is None  # no IK solve yet -> null, not NaN
+        assert full["arrays"]["ik_position_error"][0] == [None]  # per arm; no IK solve yet -> null, not NaN
         assert full["meta"]["input_sources"] == ["none", "joint_slider"]
         z = np.load(io.BytesIO(c.get(f"/api/episodes/{eid}/export.npz").content))
         assert z["qpos"].shape[0] == saved["n_samples"] and "metadata_json" in z.files

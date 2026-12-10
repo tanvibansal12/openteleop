@@ -224,9 +224,9 @@ class Hub:
                     if self.rt.joint_targets(msg.seq, msg.targets, msg.source):
                         c.send({"type": "warning", "code": "joint_limit_clamped", "seq": msg.seq})
                 elif isinstance(msg, CartesianTarget):
-                    self.rt.cartesian_target(msg.seq, msg.position, msg.quaternion, msg.source)
+                    self.rt.cartesian_target(msg.seq, msg.position, msg.quaternion, msg.source, msg.arm)
                 elif isinstance(msg, Gripper):
-                    self.rt.gripper(msg.seq, msg.opening, msg.source)
+                    self.rt.gripper(msg.seq, msg.opening, msg.source, msg.arm)
                 elif isinstance(msg, RecordStart):
                     eid = self.rt.start_recording(msg.task, msg.notes, msg.control_mode)
                     self.broadcast({"type": "recording_started", "episode_id": eid})
@@ -375,7 +375,8 @@ def get_trajectory(episode_id: str, max_points: int = 2000) -> dict[str, Any]:
         k: a[k][idx].tolist()
         for k in ("t", "ee_pos", "obs_q", "action_q", "obs_gripper_q", "action_gripper", "ik_status")
     }
-    return pick | {"joints": ep.meta["arm_joints"], "robot_id": ep.meta["robot_id"], "n_samples": n}
+    arms = ep.meta.get("arms", ["arm"])
+    return pick | {"joints": ep.meta["arm_joints"], "arms": arms, "robot_id": ep.meta["robot_id"], "n_samples": n}
 
 
 @app.get("/api/episodes/{episode_id}/export.json")

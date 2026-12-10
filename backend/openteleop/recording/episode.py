@@ -18,7 +18,7 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
-SCHEMA_VERSION = "openteleop.episode/0.1"
+SCHEMA_VERSION = "openteleop.episode/0.2"  # 0.2: per-arm EE / gripper / IK channels
 Outcome = Literal["success", "failure", "unlabeled"]
 _ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}_[0-9a-f]{6}$")
 
@@ -29,20 +29,20 @@ FIELDS: dict[str, str] = {
     "qpos": "full MuJoCo qpos (robot + free-joint objects), model joint order",
     "qvel": "full MuJoCo qvel",
     "ctrl": "full actuator ctrl vector applied during this tick (exact action for command replay)",
-    "action_q": "rad|m, arm joint position setpoint after velocity limiting (what the actuators tracked)",
+    "action_q": "rad|m, all arms flat (meta.arm_joints order): joint position setpoint after velocity limiting (what the actuators tracked)",
     "action_q_goal": "rad|m, operator goal after IK and limit clamping, before velocity limiting",
-    "action_gripper": "normalised gripper opening command in [0,1], 0 = closed",
+    "action_gripper": "(T, n_arms) normalised gripper opening command in [0,1], 0 = closed",
     "obs_q": "rad|m, measured arm joint positions",
     "obs_qd": "rad/s|m/s, measured arm joint velocities",
     "obs_gripper_q": "raw gripper joint positions",
-    "ee_pos": "m, end-effector site position, world",
-    "ee_quat": "(w,x,y,z) end-effector site orientation, world",
+    "ee_pos": "m, (T, n_arms, 3) end-effector site positions, world (meta.arms order)",
+    "ee_quat": "(w,x,y,z), (T, n_arms, 4) end-effector site orientations, world",
     "object_pos": "m, (T, n_objects, 3) object body positions, world",
     "object_quat": "(w,x,y,z), (T, n_objects, 4)",
     "object_contact_force": "N, (T, n_objects) sum of contact normal force magnitudes on each object",
     "n_contacts": "number of active MuJoCo contacts",
-    "ik_status": "0 = no IK target yet, 1 = converged, 2 = unreachable (best effort applied)",
-    "ik_position_error": "m, residual of the latest IK solve",
+    "ik_status": "(T, n_arms) 0 = no IK target yet, 1 = converged, 2 = unreachable (best effort applied)",
+    "ik_position_error": "m, (T, n_arms) residual of the latest IK solve per arm",
     "armed": "1 if motion commands were enabled",
     "input_source": "index into meta.input_sources of the last command's source (0 = none yet)",
 }
@@ -121,6 +121,16 @@ class EpisodeStore:
         tmp.write_text(json.dumps(ep.meta | {"events": ep.events}, indent=1))
         tmp.replace(d / "episode.json")  # atomic metadata update
 
+    @staticmethod
+    def _upgrade(meta: dict[str, Any], arrays: dict[str, NDArray[Any]]) -> None:
+        """Schema 0.1 (single arm) -> 0.2 shapes, in memory."""
+        if meta.get("schema") == "openteleop.episode/0.1":
+            for k in ("ee_pos", "ee_quat"):
+                arrays[k] = arrays[k][:, None, :]
+            for k in ("action_gripper", "ik_status", "ik_position_error"):
+                arrays[k] = arrays[k][:, None]
+            meta.setdefault("arms", ["arm"])
+
     def load(self, episode_id: str) -> Episode:
         d = self._dir(episode_id)
         if not (d / "episode.json").exists():
@@ -130,6 +140,7 @@ class EpisodeStore:
         with np.load(d / "data.npz") as z:
             arrays = {k: z[k] for k in z.files if k != "initial_state"}
             initial = z["initial_state"]
+        self._upgrade(meta, arrays)
         return Episode(meta, arrays, initial, events)
 
     def list(self) -> list[dict[str, Any]]:

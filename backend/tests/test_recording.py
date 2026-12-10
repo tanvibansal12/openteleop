@@ -19,10 +19,10 @@ def _record_pick(robot_id: str) -> tuple[Runtime, object]:
     m, d = rt.adapter.model, rt.adapter.data
     c0 = d.xpos[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "cube_1")].copy()
     ee = rt.adapter.get_state()
-    quat = ee.ee_quat.tolist() if rt.robot.ik_mode == "pose" else None
+    quat = ee.ee_quat[0].tolist() if rt.robot.arms[0].ik_mode == "pose" else None
     seq = [0]
     rt.gripper(1, 1.0, "keyboard")
-    _move(rt, seq, ee.ee_pos, c0 + [0, 0, 0.08], quat, 1.5)
+    _move(rt, seq, ee.ee_pos[0], c0 + [0, 0, 0.08], quat, 1.5)
     _move(rt, seq, c0 + [0, 0, 0.08], c0, quat, 1.0)
     seq[0] += 1
     rt.gripper(seq[0], 0.0, "keyboard")
