@@ -1,0 +1,56 @@
+# OpenTeleop
+
+Browser-native robot teleoperation on top of a real physics simulation. Pick a robot, grab its end
+effector in a 3D workspace, and drive a MuJoCo-simulated arm to pick up objects. No VR, gloves or
+hardware required.
+
+**Status: early prototype (milestones 1–3 of [docs/ROADMAP.md](docs/ROADMAP.md)).** Simulation
+only. There is **no hardware support yet**; nothing here has been run on a physical robot.
+
+What works today (all verified by tests and/or in the browser):
+
+* SO-101 (5-DoF + jaw) and Franka Panda (7-DoF + hand) from MuJoCo Menagerie, rendered from the
+  compiled MuJoCo model; poses streamed from the simulator.
+* Direct manipulation: drag the gripper, or use the translate/rotate gizmo; damped-least-squares IK
+  in the loop with reachability/limit status and residuals.
+* Joint sliders (generated from the robot description), gripper control, Cartesian jog, keyboard.
+* Physics: grasp, lift and carry cubes (automated test on both robots).
+* Safety layer: arming, stop, joint/workspace/velocity limits, stale-command rejection, watchdog.
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
+[packages/protocol/PROTOCOL.md](packages/protocol/PROTOCOL.md).
+
+## Requirements
+
+macOS (Apple Silicon tested) or Linux; Python **3.11–3.13** (MuJoCo has no wheels for 3.14+ yet);
+Node.js ≥ 20; git. On macOS: `brew install python@3.12 node@22`.
+
+## Run
+
+```bash
+./scripts/setup.sh     # fetch robot assets (pinned), create backend/.venv, npm ci
+./scripts/dev.sh       # backend :8000 + web :5173
+```
+
+Open http://127.0.0.1:5173.
+
+1. Click **Arm** (top right). Motion commands are rejected while disarmed.
+2. Drag the gripper (or the gizmo arrows). The white sphere is your target; the axes at the
+   gripper are the *actual* end-effector frame from simulation. Red sphere = unreachable.
+3. `G` toggles the gripper; `W/S A/D Q/E` jog ±x/±y/±z by 5 mm; `Space` = STOP; `R` toggles
+   rotate mode on the Panda gizmo.
+4. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
+
+## Verify
+
+```bash
+./scripts/check.sh     # ruff, mypy --strict, pytest (46 tests), tsc, oxlint, vite build
+```
+
+Key tests: `backend/tests/test_ik.py` (FK∘IK round trip, unreachable reporting),
+`test_runtime.py` (limits, arming, determinism, physics tracking), `test_server.py` (WebSocket,
+stale commands, disconnect → disarm), `test_pick.py` (grasp/lift/carry through the teleop API).
+
+## License
+
+Apache-2.0. Robot models: see [robots/README.md](robots/README.md) for sources and licenses.

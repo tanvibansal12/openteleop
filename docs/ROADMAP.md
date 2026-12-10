@@ -1,0 +1,78 @@
+# OpenTeleop — Roadmap
+
+Each milestone lists acceptance criteria. ✅ = met and verified (test or manual check noted),
+☐ = not done.
+
+## M1 — Interactive robot workspace ✅
+
+- ✅ Authentic articulated SO-101 from MuJoCo Menagerie (Apache-2.0), pinned commit, attribution kept.
+- ✅ 3D viewport: orbit/pan/zoom, ground grid, world axes, view gizmo, +Z up.
+- ✅ Joint transforms come from MuJoCo FK (`xpos`/`xquat`); geometry from the compiled model.
+  *Verified visually against MuJoCo's own renderer for the same state.*
+- ✅ Joint controls generated from capabilities (5 DoF SO-101, 7 DoF Panda), limits shown, actual vs
+  commanded, velocity readout.
+- ✅ Gripper open/close/slider with rate limiting; raw gripper joint feedback.
+- ✅ Reset to deterministic initial state. *`test_reset_is_deterministic` (bitwise).*
+- ✅ Joint limit enforcement. *`test_joint_targets_clamped_to_limits`, `test_safety.py`.*
+
+## M2 — IK and direct manipulation ✅
+
+- ✅ DLS IK on MuJoCo Jacobians, position (5-DoF SO-101) and pose (7-DoF Panda) modes.
+- ✅ FK(IK(x)) round trip within 1 mm / 0.01 rad. *`test_fk_of_ik_solution_hits_target`:
+  measured 99.8 % (SO-101) / 99.6 % (Panda) convergence over 500 random reachable targets
+  from 0.3 rad-perturbed seeds; median solve 0.08 / 0.13 ms.*
+- ✅ Unreachable targets reported (status, residual, red marker); workspace clamping flagged.
+- ✅ Translate gizmo, rotate gizmo (pose-IK robots, `R`), and direct drag of the gripper mesh.
+- ✅ Target vs actual EE frame drawn separately with a connecting line.
+- ✅ Continuity: successive solutions seeded from the previous one. *`test_small_target_motion…`.*
+
+## M3 — Physics runtime ✅ (pulled forward; the frontend renders backend state from M1)
+
+- ✅ FastAPI + WebSocket, versioned JSON protocol (v0.1), seq numbers, timestamps.
+- ✅ MuJoCo scene with gravity, contacts, graspable cubes.
+- ✅ Grasp, lift and carry a cube through the teleop API on both robots.
+  *`test_pick_lift_and_carry_cube` (cube rises > 70 mm, stays within 15 mm of the EE during a 60 mm carry).*
+- ✅ Stale-command rejection, NaN rejection, arming, stop, watchdog, ownership, disconnect → disarm.
+- ✅ Measured latency displayed (ping RTT and command→state).
+- ☐ Table-height scene (currently the ground plane is the work surface).
+- ☐ Container / target-zone objects for place tasks.
+
+## M4 — Cross-embodiment ✅ (partially)
+
+- ✅ Robot registry; Franka Panda added with zero frontend changes.
+- ✅ Same input modes on both robots.
+- ☐ Bimanual ALOHA-style embodiment (needs multi-EE targets in protocol + runtime).
+- ☐ Hardware adapter skeleton for SO-101 via LeRobot. **Untested until physical validation.**
+
+## M5 — Input methods
+
+- ✅ Keyboard Cartesian jog + gripper toggle + stop (`W/S A/D Q/E`, `G`, `Space`).
+- ☐ Webcam hand tracking (MediaPipe, in-browser): relative motion, scaling, One-Euro filtering,
+  pinch-to-grip, clutch gesture, calibration, tracking-loss → hold. Acceptance: tracking loss stops
+  motion within one control period; no absolute depth claims.
+- ☐ Gamepad (browser Gamepad API) through the same intent pipeline.
+- ☐ Velocity-mode intents for continuous inputs (makes the watchdog meaningful for streaming).
+
+## M6 — Data infrastructure
+
+- ☐ Episode recording: synchronised commanded actions + measured state + object poses + contacts,
+  control mode, operator interventions, outcome. Record failures too.
+- ☐ Playback in two explicitly distinguished modes: re-execute commands vs. replay recorded states.
+- ☐ Export: JSON/NPZ; path to LeRobot dataset format. No claims of policy-training suitability
+  without validation.
+- ☐ Simple local task (pick cube → target zone) with deterministic success check.
+
+## M7 — Release
+
+- ☐ CI (pytest, ruff, mypy, tsc, oxlint, vite build).
+- ☐ Frontend unit tests (protocol/type drift, model loader).
+- ☐ Protocol schema generated from one source (pydantic → JSON Schema → TS).
+- ☐ Demo recording, CONTRIBUTING.md.
+
+## Known limitations
+
+- Loading a robot blocks the control loop briefly (counted as a control overrun).
+- IK ignores collisions; the arm can be driven into the ground plane or itself (MuJoCo contacts
+  will resist physically, but the IK does not plan around them).
+- SO-101 orientation is not commandable (5 DoF); the drag controls position only.
+- Telemetry is JSON; fine for localhost, not tuned for remote operation.

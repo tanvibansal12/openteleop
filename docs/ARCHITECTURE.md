@@ -1,0 +1,141 @@
+# OpenTeleop — Architecture
+
+Status: milestone 1 (interactive workspace) and milestone 2 (IK + direct manipulation) implemented
+on top of a MuJoCo backend. See [ROADMAP.md](ROADMAP.md) for what is and is not done.
+
+## 1. Data flow
+
+```
+ Browser (React/R3F)                                    Python backend (FastAPI, asyncio)
+ ──────────────────                                     ──────────────────────────────────
+ Input adapters                                          
+   gizmo / EE drag ─┐                                    
+   joint sliders ───┤   control intent                   protocol.py   (pydantic, discriminated union)
+   jog / keyboard ──┼─► (cartesian_target, ──WebSocket──►  ├─ schema validation, NaN/Inf rejection
+   gripper ─────────┘    joint_targets,      JSON v0.1    ├─ SequenceGuard   (stale / reordered)
+                         gripper, stop …)                  ├─ RateLimiter     (200 Hz token bucket)
+                                                           └─ ownership       (one controlling client)
+                                                                  │
+                                                           Runtime (runtime.py)
+                                                           ├─ arming gate (motion requires armed)
+                                                           ├─ workspace clamp ─► DLS IK (ik.py)
+                                                           ├─ joint-limit clamp  → goal_q
+                                                           └─ per-joint velocity limit @100 Hz → cmd_q
+                                                                  │
+                                                           RobotAdapter (adapters/base.py)
+                                                           └─ MujocoAdapter: ctrl ← cmd_q, mj_step
+                                                                  │
+ Digital twin  ◄──── state @30 Hz (bodies, q, qd, ─────── snapshot of *measured* simulation state
+ (body poses copied    q_cmd, q_goal, ee, ik,
+  from xpos/xquat)     contacts, rtf, last_cmd_seq)
+```
+
+**The backend owns all robot state.** The browser never computes robot motion: it renders
+MuJoCo body poses (`xpos`, `xquat`) streamed from the simulator. The operator's Cartesian target
+is drawn separately from the actual end-effector frame, so lag, steady-state error and
+unreachable targets are visible rather than hidden.
+
+## 2. Key decisions
+
+| Decision | Rationale |
+|---|---|
+| **MJCF (MuJoCo Menagerie) is the single source of truth** for kinematics, dynamics *and* rendered geometry. No URDF loader in the frontend. | A second FK implementation in JS (urdf-loader) could silently disagree with the simulator. The frontend renders the *compiled* `MjModel` geometry (`mesh_vert`/`mesh_face`, `geom_pos`/`geom_quat`), which already includes MuJoCo's mesh recentring; loading the source STL/OBJ files directly would be misaligned. A new robot needs no frontend code. |
+| Vendored robot files are **never edited**. Scene composition (ground plane, cubes, TCP site, gravity compensation) happens in `simulation/scene.py` via `mujoco.MjSpec`. | Clean attribution and trivially updatable vendor drops. |
+| **Damped least squares IK on MuJoCo Jacobians** (`mj_jacSite`), not an external IK library. | Zero extra dependencies, guaranteed consistency with the simulated kinematics, ~0.1 ms/solve. Revisit (e.g. mink / Pinocchio) when we need constraint-aware QP IK or collision avoidance. |
+| Unreachable targets are solved **best-effort** (closest reachable configuration within joint limits) and flagged `unreachable` with the residual. | Gives smooth behaviour at the workspace boundary while never pretending the target was reached. Red target marker + residual in the UI. |
+| Panda uses MuJoCo body `gravcomp`; SO-101 does not. | The Franka controller compensates gravity internally (libfranka commands run on top of it); Menagerie's PD actuators do not. STS3215 hobby servos have no gravity compensation, so SO-101 shows realistic sag. Measured Panda steady-state error went from ~9 mm to 0.01 mm. Declared per robot in the registry (`gravity_compensation`). |
+| Python **3.12** venv, not the system 3.15. | MuJoCo wheels are not published for 3.15 yet (`requires-python >=3.11,<3.14`). |
+| asyncio control loop (single process, single lock). | MuJoCo steps for these models take tens of µs; IK ≈0.1 ms. A thread/process split adds complexity without measured need. Overruns are counted and exposed (`control_overruns`); loading a new robot currently causes one. |
+| JSON telemetry. | ~1–2 kB/msg at 30 Hz is negligible on localhost. Switch to binary (e.g. msgpack / flat float32) when camera streams or many clients appear. |
+
+## 3. Conventions
+
+* **Units:** SI everywhere on the wire and in the backend (m, rad, s, N). UI displays degrees and
+  millimetres, with radians in tooltips.
+* **World frame:** MuJoCo world, right-handed, **+Z up**, robot base at the origin, work surface at
+  z = 0. Three.js is configured with `Object3D.DEFAULT_UP = (0,0,1)` so no axis swap is needed.
+* **Quaternions:** `(w, x, y, z)` Hamilton, as MuJoCo. Converted to Three's `(x, y, z, w)` only at the
+  renderer boundary (`wxyzToThree`, `RobotModel.tsx`).
+* **IK rotation error:** world-frame axis-angle of `q_target ⊗ q_current⁻¹`
+  (`mju_mulQuat` + `mju_quat2Vel`), matching the world-frame rotational Jacobian `jacr`.
+* **End-effector frame:** a MuJoCo site per robot (`gripperframe` for SO-101; `tcp` for Panda, added
+  0.1034 m along the hand z axis, the Franka Hand TCP offset).
+* **Gripper:** normalised opening ∈ [0, 1] (0 = closed) mapped linearly to the actuator's ctrl range
+  in the registry. SO-101 "closed" commands slightly past zero jaw angle (−0.17 rad) so that it
+  applies grip force on an object.
+
+## 4. Timing
+
+| Loop | Rate | Where |
+|---|---|---|
+| Physics | model timestep: SO-101 5 ms (200 Hz), Panda 2 ms (500 Hz) | `mj_step(nstep=…)` inside the control tick |
+| Control (setpoint generation, velocity limiting, watchdog) | 100 Hz | `Hub.control_loop`, paced to the wall clock; falls back rather than fast-forwarding if >100 ms late |
+| Telemetry | 30 Hz | `Hub.telemetry_loop`; latest-wins per client (slow clients drop states, never replies/errors) |
+| Command input | ≤50 Hz (frontend throttle), ≤200 Hz accepted | `targetSender.ts`, `RateLimiter` |
+| Rendering | browser rAF | draws the newest received state; no extrapolation |
+
+Measured on the development machine (Apple A18 Pro, macOS 26.6, localhost, 2026-12-09):
+real-time factor 1.00; WebSocket ping RTT ≈2 ms; **command → first state reflecting it: median
+29.8 ms, max 42.8 ms (n = 20)**, dominated by the 33 ms telemetry period. These are localhost
+numbers and say nothing about network teleoperation.
+
+## 5. Safety model (simulation-first)
+
+Implemented and tested:
+
+* Schema validation; NaN/Inf rejection (protocol and safety layer).
+* Joint position limits (clamp, flagged), Cartesian workspace box (clamp, flagged).
+* Per-joint velocity limits on the setpoint (`max_joint_velocity` in the registry, set well below
+  datasheet values).
+* Explicit arming: motion commands are rejected while disarmed. Arming re-initialises the goal
+  from the **measured** configuration; an old goal is never resumed.
+* Stop: disarms and holds the measured configuration (`Space` key or STOP button).
+* Strictly increasing per-connection `seq`: stale / replayed / reordered commands are rejected.
+  Commands are never queued client-side while disconnected, so nothing is replayed on reconnect.
+* Single controlling client (ownership); observers receive telemetry only.
+* Communication watchdog: if the controlling client is silent for >1 s while armed, the robot is
+  disarmed and holds position. Client disconnect has the same effect.
+* Command rate limit (token bucket).
+
+Not implemented yet: self-collision / environment collision checking in IK, tracking-loss
+handling (needs webcam input), hardware separation beyond "no hardware adapter exists".
+**No hardware adapter exists.** When one is added it must require explicit activation,
+robot-specific validation and an independent physical emergency stop; the software STOP is not an
+e-stop.
+
+## 6. Extending
+
+**Add a robot:** put the MJCF under `robots/_vendor/…` (or extend `scripts/fetch_assets.sh`), add a
+`RobotSpec` in `backend/openteleop/robots/registry.py` (arm joints + position actuators, home,
+velocity limits, EE site, gripper mapping, workspace, IK mode), then run the test suite: the IK
+round-trip, runtime, and pick tests are parametrised over the registry. The frontend needs no change.
+
+**Add an input device:** produce the same commands (`cartesian_target`, `joint_targets`,
+`gripper`) through the store's `send`. Keyboard jog (`useKeyboard.ts`) is the reference.
+
+**Add a backend (hardware):** implement `RobotAdapter` (`adapters/base.py`). The runtime does
+validation, limits and IK; an adapter only executes validated joint position targets and reports
+measured state.
+
+## 7. Layout
+
+```
+backend/openteleop/
+  api/          protocol.py (wire schema), server.py (REST + WebSocket hub, loops, watchdog)
+  adapters/     base.py (RobotAdapter protocol), mujoco_sim.py
+  kinematics/   ik.py (DLS IK, FK)
+  robots/       registry.py (RobotSpec entries)
+  runtime/      runtime.py (intent → validated setpoints → adapter)
+  safety/       limits.py (pure validation/limiting functions)
+  simulation/   scene.py (MjSpec composition), geometry.py (compiled-model export)
+backend/tests/  ik, safety, protocol, runtime, server (WebSocket), pick (physics end-to-end)
+apps/web/src/
+  networking/   protocol.ts (types), connection.ts (WS, reconnect, latency), useBackend.ts
+  stores/       teleop.ts (zustand)
+  robots/       modelLoader.ts (MjModel geometry → Three.js)
+  workspace/    Viewport, RobotModel, TargetGizmo, EeFrame, WorkspaceBox
+  controls/     JointPanel, GripperPanel, CartesianPanel, IkPanel, keyboard
+  components/   TopBar, LeftSidebar, RightSidebar, BottomBar
+packages/protocol/PROTOCOL.md
+robots/_vendor/  fetched MuJoCo Menagerie files (git-ignored; pinned commit)
+```
