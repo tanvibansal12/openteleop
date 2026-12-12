@@ -6,6 +6,7 @@ const MODES: { id: ControlMode; label: string; hint: string }[] = [
   { id: 'joint', label: 'Joint control', hint: 'Per-joint position targets' },
   { id: 'cartesian', label: 'Cartesian jog', hint: 'Incremental moves + keyboard' },
   { id: 'webcam', label: 'Webcam hand tracking', hint: 'MediaPipe, runs locally in the browser' },
+  { id: 'gamepad', label: 'Gamepad', hint: 'Browser Gamepad API; hold LT to move' },
 ]
 
 export function LeftSidebar() {

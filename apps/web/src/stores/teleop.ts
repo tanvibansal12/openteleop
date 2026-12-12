@@ -7,7 +7,7 @@ export interface Target {
   quat: QuatWXYZ
 }
 
-export type ControlMode = 'direct' | 'joint' | 'cartesian' | 'webcam'
+export type ControlMode = 'direct' | 'joint' | 'cartesian' | 'webcam' | 'gamepad'
 
 export interface LogEntry {
   t: number
@@ -32,7 +32,7 @@ interface TeleopState {
   /** Operator's Cartesian target per arm (world frame); absent until initialised from the EE pose. */
   targets: Record<string, Target>
   targetVersion: number // bumped when a target is set programmatically (gizmos re-sync)
-  /** Arm that keyboard, jog, webcam and the side panels act on. */
+  /** Arm that keyboard, jog, webcam, gamepad and the side panels act on. */
   selectedArm: string
   log: LogEntry[]
   episodes: EpisodeSummary[]
