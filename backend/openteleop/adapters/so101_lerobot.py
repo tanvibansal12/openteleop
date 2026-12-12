@@ -3,8 +3,8 @@
     ****************************************************************************************
     *  UNTESTED. This has never been run against a physical SO-101. The joint zero offsets, *
     *  signs and gripper range below are placeholders, not a validated calibration.         *
-    *  It is not registered in the server or the UI, and the Runtime cannot drive it yet    *
-    *  (the Runtime still assumes the MuJoCo adapter: model/data, step()).                  *
+    *  The Runtime can drive it (MuJoCo becomes a kinematic twin of the measured state),   *
+    *  but only behind the gates below; it has only been exercised against a FAKE bus.      *
     ****************************************************************************************
 
 What it does: implements the `RobotAdapter` protocol on top of LeRobot's Feetech bus driver,

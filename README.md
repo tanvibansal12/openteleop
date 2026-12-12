@@ -5,8 +5,8 @@ effector in a 3D workspace, and drive a MuJoCo-simulated arm to pick up objects.
 hardware required.
 
 **Status: early prototype (milestones 1–3 and 6 of [docs/ROADMAP.md](docs/ROADMAP.md)).** Simulation
-only. There is **no enabled hardware support**; nothing here has been run on a physical robot (an
-SO-101 adapter skeleton exists and is untested; see below).
+only by default. Nothing here has been run on a physical robot. An SO-101 hardware path exists but
+is **untested** and disabled unless you explicitly enable it (see below).
 
 What works today (all verified by tests and/or in the browser):
 
@@ -32,9 +32,12 @@ What works today (all verified by tests and/or in the browser):
 * Tasks: pick-and-place, place in a box and stacking (single arm), plus a handover (bimanual), with seeded random starts and with a deterministic, simulator-evaluated success
   check; every attempt is recorded and labelled automatically. See [docs/TASKS.md](docs/TASKS.md).
 
-Not working yet: hardware. `backend/openteleop/adapters/so101_lerobot.py` is an SO-101 adapter
-skeleton over LeRobot that has **never been run on a real arm** (placeholder calibration, disabled
-behind two explicit switches, not reachable from the UI).
+Hardware is **untested**. The runtime can drive an SO-101 through LeRobot
+(`adapters/so101_lerobot.py`), with MuJoCo as a kinematic twin of the measured state. It has
+**never run on a real arm**: the calibration is a placeholder and the bus timing is unverified. It
+is off unless you set `OPENTELEOP_ENABLE_HARDWARE=so101` and either `OPENTELEOP_SO101_PORT` or
+`OPENTELEOP_FAKE_HARDWARE=1` (a fake bus, no arm), then pick "Hardware" under Backend. Keep an
+independent physical e-stop in reach; the software STOP is not one.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [packages/protocol/PROTOCOL.md](packages/protocol/PROTOCOL.md) and

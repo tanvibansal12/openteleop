@@ -21,6 +21,7 @@ import mujoco
 import numpy as np
 from numpy.typing import NDArray
 
+from openteleop.adapters.base import RobotAdapter
 from openteleop.adapters.mujoco_sim import MujocoAdapter
 from openteleop.kinematics.ik import IkResult, IkSolver
 from openteleop.recording.episode import Episode
@@ -50,15 +51,25 @@ class Runtime:
         # Episodes ended by the runtime itself (reset, robot switch, length cap); drained by the server.
         self.finished: list[Episode] = []
         self.task: TaskMonitor | None = None
+        # Physical arm when driving hardware; the MuJoCo adapter is then a kinematic twin that
+        # mirrors the measured state and is never stepped.
+        self.hw: RobotAdapter | None = None
         self.load(robot_id, scene)
 
     # ---- lifecycle ----------------------------------------------------------
-    def load(self, robot_id: str, scene: str) -> None:
+    def load(self, robot_id: str, scene: str, hardware: RobotAdapter | None = None) -> None:
+        """Load a robot. With `hardware`, drive that adapter (already constructed and gated)
+        and keep MuJoCo as a kinematic twin of its measured state."""
         robot: RobotSpec = get_robot(robot_id)
+        if hardware is not None:
+            # The twin of a physical arm shows the arm only: simulated cubes would be fictional
+            # objects next to a real robot.
+            scene = "empty"
         self._end_task("failure", "robot_switch")
         self.task = None
         self._end_recording("robot_switch")
         self.playback = None
+        self.close_hardware()
         self.robot = robot
         self.scene = scene
         self.adapter = MujocoAdapter(robot, scene)
@@ -73,10 +84,68 @@ class Runtime:
         self.ws_hi = np.array(robot.workspace_max)
         self.armed = False
         self.reset()
+        if hardware is not None:
+            if hardware.capabilities().robot_id != robot.id:
+                raise ValueError(f"hardware adapter is for {hardware.capabilities().robot_id}, not {robot.id}")
+            hardware.connect()
+            self.hw = hardware
+            self._hw_t0 = hardware.get_state().time
+            self._sync_twin()
+            # Start from where the arm actually is: never command a jump to the registry home.
+            q = self.adapter.get_state().q
+            self.goal_q, self.cmd_q = q.copy(), q.copy()
+            self.gripper_goal = self.gripper_cmd = self._hw_openings()
+
+    @property
+    def simulated(self) -> bool:
+        return self.hw is None
+
+    def close_hardware(self) -> None:
+        """Disconnect the physical arm (LeRobot disables torque on disconnect)."""
+        if getattr(self, "hw", None) is not None:
+            assert self.hw is not None
+            try:
+                self.hw.disconnect()
+            finally:
+                self.hw = None
+
+    def _hw_openings(self) -> NDArray[np.float64]:
+        """Normalised gripper openings from the twin's mirrored gripper joints."""
+        out = []
+        q = self.adapter.data.qpos
+        k = 0
+        for a in self.robot.arms:
+            if a.gripper is None:
+                out.append(0.0)
+                continue
+            jq = float(q[self.adapter.grip_qadr[k]])
+            k += len(a.gripper.joints)
+            g = a.gripper
+            out.append(float(np.clip((jq - g.ctrl_closed) / (g.ctrl_open - g.ctrl_closed), 0.0, 1.0)))
+        return np.array(out)
+
+    def _sync_twin(self) -> None:
+        """Mirror the arm's measured state into the MuJoCo twin (kinematics only, no physics)."""
+        assert self.hw is not None
+        s = self.hw.get_state()
+        a, m, d = self.adapter, self.adapter.model, self.adapter.data
+        d.qpos[a.arm_qadr] = s.q
+        d.qvel[a.arm_vadr] = s.qd
+        d.qpos[a.grip_qadr] = s.gripper_q
+        d.time = s.time - self._hw_t0
+        mujoco.mj_kinematics(m, d)
+        mujoco.mj_comPos(m, d)
+        mujoco.mj_camlight(m, d)
+
+    def _require_sim(self, what: str) -> None:
+        if self.hw is not None:
+            raise CommandRejected("not_on_hardware", f"{what} is only available in simulation")
 
     def reset(self, seed: int | None = None) -> None:
         """Reset to the deterministic initial state: default object layout, or the layout drawn
         from `seed` (recorded in episodes as scene_seed)."""
+        if getattr(self, "hw", None) is not None:
+            raise CommandRejected("not_on_hardware", "a physical arm cannot be reset; move it home under supervision")
         # A reset is a state discontinuity: it ends the episode so command replay stays valid.
         self._end_task("failure", "reset")
         self.task = None
@@ -125,6 +194,8 @@ class Runtime:
         self.cmd_q = q.copy()
         self.gripper_goal = self.gripper_cmd.copy()
         self.adapter.stop()
+        if self.hw is not None:
+            self.hw.stop()
 
     def joint_targets(self, seq: int, targets: dict[str, float], source: str | None = None) -> bool:
         self._require_armed()
@@ -197,8 +268,13 @@ class Runtime:
         self.gripper_cmd = rate_limit(
             self.gripper_cmd, self.gripper_goal, np.full(len(self.gripper_cmd), GRIPPER_MAX_RATE), dt
         )
-        self.adapter.set_grippers(self.gripper_cmd)
-        self.adapter.step(self.substeps)
+        if self.hw is not None:
+            self.hw.set_joint_targets(self.cmd_q)
+            self.hw.set_grippers(self.gripper_cmd)
+            self._sync_twin()
+        else:
+            self.adapter.set_grippers(self.gripper_cmd)
+            self.adapter.step(self.substeps)
         if self.recorder is not None:
             self.recorder.sample(self)
             if self.recorder.full(self):
@@ -218,6 +294,7 @@ class Runtime:
             raise CommandRejected("unknown_task", f"unknown task '{task_id}'")
         if not spec.available_for(self.robot):
             raise CommandRejected("task_unavailable", f"{task_id} is not defined for {self.robot.id}")
+        self._require_sim("tasks")
         if self.recorder is not None or self.playback is not None:
             raise CommandRejected("busy", "stop recording / playback before starting a task")
         self.load(self.robot.id, spec.scene)
@@ -284,6 +361,7 @@ class Runtime:
 
     # ---- playback -----------------------------------------------------------
     def start_playback(self, ep: Episode, mode: PlaybackMode) -> None:
+        self._require_sim("playback")
         if self.recorder is not None:
             raise CommandRejected("recording_active", "stop recording before playback")
         if ep.meta["robot_id"] != self.robot.id or ep.meta["scene"] != self.scene:
@@ -340,8 +418,11 @@ class Runtime:
             "description": r.description,
             "source": r.source,
             "license": r.license,
-            "backend": caps.backend,
-            "simulated": caps.simulated,
+            "backend": caps.backend if self.hw is None else self.hw.capabilities().backend,
+            "simulated": self.hw is None,
+            "hardware": None
+            if self.hw is None
+            else {"untested": True, "optional": sorted(self.hw.capabilities().optional)},
             "scene": self.scene,
             "topology": r.topology,
             "control_modes": list(r.control_modes),
@@ -352,7 +433,8 @@ class Runtime:
             "sensors": list(r.sensors),
             "optional": sorted(caps.optional),
             "notes": list(r.notes),
-            "cameras": list(r.cameras),
+            # Rendering the twin of a physical arm would be a fake image of a real scene.
+            "cameras": list(r.cameras) if self.hw is None else [],
             "camera_resolution": list(r.camera_resolution),
             "control": {
                 "gravity_feedforward": r.gravity_feedforward,

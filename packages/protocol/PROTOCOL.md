@@ -26,7 +26,7 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 |---|---|---|
 | `hello` | `protocol` | version check |
 | `ping` | `client_time` (ms, client clock) | echoed in `pong` |
-| `select_robot` | `robot_id`, `scene` | reloads the simulation |
+| `select_robot` | `robot_id`, `scene`, `backend?` (`mujoco` \| `hardware`) | reloads; hardware is env-gated and UNTESTED (see `GET /api/backends`); its twin uses the `empty` scene |
 | `set_armed` | `armed` | arming re-initialises goals from measured state |
 | `joint_targets` | `targets: {joint: value}`, `source?` | rad or m; clamped to limits (`warning: joint_limit_clamped`) |
 | `cartesian_target` | `frame: "world"`, `position[3]`, `quaternion[4] \| null`, `source?`, `arm?` | quaternion ignored for position-IK robots |
@@ -58,7 +58,7 @@ disconnect).
 | `recording_started` | `episode_id` |
 | `episode_saved` | `episode` (summary) |
 | `warning` | `code`, `seq` |
-| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active` |
+| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `hardware_disabled`, `hardware_unsupported`, `hardware_error`, `not_on_hardware`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active` |
 
 `last_cmd_seq` is the seq of the last motion command applied by the runtime for the current
 controlling client; the frontend uses it to measure command→state latency.
@@ -67,6 +67,7 @@ controlling client; the frontend uses it to measure command→state latency.
 
 * `GET /api/robots` — registry summary.
 * `GET /api/scenes`
+* `GET /api/backends`: `{mujoco: {available}, hardware: {robot_id, available, reason, bus, untested}}`.
 * `GET /api/tasks` — task specs and the robots each supports.
 * `GET /api/robots/{id}/scenes/{scene}/model` — bodies, geoms (body-relative pose, rgba, group), mesh table.
 * Cameras: `GET /api/cameras/{camera}.png?w=&h=` renders the current simulation state (PNG);
