@@ -190,3 +190,30 @@ def test_seeded_task_start_over_api(tmp_path, monkeypatch) -> None:  # type: ign
         ws.send_json({"type": "task_abort", "seq": 3})
         saved = _recv_until(ws, "episode_saved")["episode"]
         assert c.get(f"/api/episodes/{saved['id']}").json()["scene_seed"] == 4242
+
+
+def test_hardware_backend_is_gated(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from openteleop.adapters.so101_lerobot import ENABLE_ENV
+
+    monkeypatch.delenv(ENABLE_ENV, raising=False)
+    monkeypatch.delenv("OPENTELEOP_FAKE_HARDWARE", raising=False)
+    with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+        hw = c.get("/api/backends").json()["hardware"]
+        assert hw["available"] is False and ENABLE_ENV in hw["reason"] and hw["untested"] is True
+        ws.send_json({"type": "select_robot", "seq": 1, "robot_id": "so101", "scene": "cubes", "backend": "hardware"})
+        assert _recv_until(ws, "error")["code"] == "hardware_disabled"
+        monkeypatch.setenv(ENABLE_ENV, "so101")
+        monkeypatch.setenv("OPENTELEOP_FAKE_HARDWARE", "1")
+        assert c.get("/api/backends").json()["hardware"]["available"] is True
+        ws.send_json(
+            {"type": "select_robot", "seq": 2, "robot_id": "franka_panda", "scene": "cubes", "backend": "hardware"}
+        )
+        assert _recv_until(ws, "error")["code"] == "hardware_unsupported"
+        ws.send_json({"type": "select_robot", "seq": 3, "robot_id": "so101", "scene": "cubes", "backend": "hardware"})
+        caps = _recv_until(ws, "robot_loaded")["capabilities"]
+        assert caps["simulated"] is False and caps["backend"] == "hardware:so101_lerobot"
+        assert c.get("/api/cameras/front.png").status_code == 409
+        ws.send_json({"type": "reset", "seq": 4})
+        assert _recv_until(ws, "error")["code"] == "not_on_hardware"
+        ws.send_json({"type": "select_robot", "seq": 5, "robot_id": "so101", "scene": "cubes"})
+        assert _recv_until(ws, "robot_loaded")["capabilities"]["simulated"] is True

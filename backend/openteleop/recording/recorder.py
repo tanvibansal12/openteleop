@@ -37,8 +37,8 @@ class Recorder:
             "task": task,
             "notes": notes,
             "outcome": "unlabeled",
-            "backend": "mujoco",
-            "simulated": True,
+            "backend": "mujoco" if rt.simulated else "hardware",
+            "simulated": rt.simulated,
             "mujoco_version": mujoco.__version__,
             "robot_source": rt.robot.source,
             "control_dt": rt.control_dt,
@@ -48,7 +48,7 @@ class Recorder:
             "arm_joints": list(rt.robot.arm_joints),
             "gripper_joints": [j for a in rt.robot.arms if a.gripper for j in a.gripper.joints],
             "ee_sites": [a.ee_site for a in rt.robot.arms],
-            "cameras": list(rt.robot.cameras),
+            "cameras": list(rt.robot.cameras) if rt.simulated else [],  # twin renders != real scene
             "camera_resolution": list(rt.robot.camera_resolution),
             "images": "not stored; rendered on demand from recorded qpos (pixel-identical to a live "
             "render at that tick: a MuJoCo render is a function of the configuration)",
