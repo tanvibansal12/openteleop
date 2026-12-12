@@ -29,7 +29,7 @@ What works today (all verified by tests and/or in the browser):
   export, and export to a LeRobot (v3.0) dataset in simulator units with camera images (synthetic
   MuJoCo renders of the recorded state; live camera previews in the UI). See
   [docs/EPISODES.md](docs/EPISODES.md).
-* Pick-and-place (single arm) and handover (bimanual) tasks with a deterministic, simulator-evaluated success
+* Tasks: pick-and-place, place in a box and stacking (single arm), plus a handover (bimanual), with seeded random starts and with a deterministic, simulator-evaluated success
   check; every attempt is recorded and labelled automatically. See [docs/TASKS.md](docs/TASKS.md).
 
 Not working yet: hardware. `backend/openteleop/adapters/so101_lerobot.py` is an SO-101 adapter

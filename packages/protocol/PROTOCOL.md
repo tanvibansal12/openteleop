@@ -1,4 +1,6 @@
-# OpenTeleop WebSocket protocol — v0.4
+# OpenTeleop WebSocket protocol — v0.5
+
+v0.5 (additive): `task_start.seed`, `state.task.seed`; new tasks `place_in_box` and `stack_blue_on_red`.
 
 v0.4 (breaking): multi-arm. `cartesian_target` and `gripper` take optional `arm` (default: first
 arm); `state.ee` is a list `[{arm,pos,quat}]`, `state.ik` a map `{arm: report}`,
@@ -35,7 +37,7 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 | `record_stop` | `outcome: success\|failure\|unlabeled` | ends and saves the episode |
 | `playback_start` | `episode_id`, `mode: state\|command` | loads the episode's robot/scene if needed |
 | `playback_control` | `action: pause\|resume\|stop\|seek`, `t?` | seek: state mode only |
-| `task_start` | `task_id` | loads the task scene, starts a labelled recording |
+| `task_start` | `task_id`, `seed?` (0..2³¹−1) | loads the task scene, optionally a seeded object layout, starts a labelled recording |
 | `task_abort` | — | running task → failure; finished task → dismissed |
 
 `source` is an input-device tag (`^[a-z0-9_]+$`, ≤ 32 chars) recorded with the action.
@@ -50,7 +52,7 @@ disconnect).
 |---|---|
 | `welcome` | `protocol`, `client_id`, `capabilities` |
 | `robot_loaded` | `capabilities` |
-| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `task{task_id,title,description,status,end_reason,elapsed,time_limit,checks{in_zone,resting,released},dwell,dwell_required,episode_id}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
+| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `task{task_id,title,description,status,end_reason,elapsed,time_limit,checks{…},dwell,dwell_required,episode_id,arms_contacted,seed}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
 | `pong` | `seq`, `client_time`, `server_time` |
 | `reset_done` | `seq` |
 | `recording_started` | `episode_id` |

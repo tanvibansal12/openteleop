@@ -18,7 +18,16 @@ SCENES = {
     "empty": "Robot only, on a ground plane.",
     "cubes": "Three graspable cubes in front of the robot.",
     "pick_place": "Three graspable cubes and a marked target zone.",
+    "container": "Three graspable cubes and an open-topped box at the target zone.",
 }
+
+CONTAINER_WALL = 0.004  # [m] wall thickness
+CONTAINER_HEIGHT_CUBES = 1.2  # wall height in cube widths
+
+
+def container_height(robot: RobotSpec) -> float:
+    return CONTAINER_HEIGHT_CUBES * 2.0 * robot.cube_half_size
+
 
 CUBE_COLORS = ((0.85, 0.25, 0.2, 1.0), (0.2, 0.55, 0.85, 1.0), (0.95, 0.75, 0.2, 1.0))
 
@@ -129,7 +138,29 @@ def build_scene(robot: RobotSpec, scene: str = "cubes", seed: int = 0) -> BuiltS
             group=1,
         )
 
-    if scene in ("cubes", "pick_place"):
+    if scene == "container":
+        if robot.place_zone is None:
+            raise ValueError(f"{robot.id} defines no place_zone")
+        (zx, zy), zh = robot.place_zone
+        t, hh = CONTAINER_WALL, container_height(robot) / 2.0
+        # Four static walls around the zone; the work surface is the box floor. Inner half-width = zh.
+        walls = (
+            ((zx + zh + t, zy, hh), (t, zh + 2 * t, hh)),
+            ((zx - zh - t, zy, hh), (t, zh + 2 * t, hh)),
+            ((zx, zy + zh + t, hh), (zh, t, hh)),
+            ((zx, zy - zh - t, hh), (zh, t, hh)),
+        )
+        for i, (pos, size) in enumerate(walls):
+            world.add_geom(
+                name=f"container_wall_{i}",
+                type=mujoco.mjtGeom.mjGEOM_BOX,
+                pos=list(pos),
+                size=list(size),
+                rgba=[0.45, 0.47, 0.5, 1.0],
+                friction=[0.8, 0.005, 0.0001],
+            )
+
+    if scene in ("cubes", "pick_place", "container"):
         rng = np.random.default_rng(seed)
         (x0, x1), (y0, y1) = robot.object_region
         h = robot.cube_half_size

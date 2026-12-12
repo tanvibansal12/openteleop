@@ -265,7 +265,7 @@ class Hub:
                     assert episode is not None
                     self.rt.start_playback(episode, msg.mode)
                 elif isinstance(msg, TaskStart):
-                    eid = self.rt.start_task(msg.task_id)
+                    eid = self.rt.start_task(msg.task_id, msg.seed)
                     self.broadcast({"type": "recording_started", "episode_id": eid})
                 elif isinstance(msg, TaskAbort):
                     self.rt.abort_task()

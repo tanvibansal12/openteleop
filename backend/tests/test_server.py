@@ -25,8 +25,8 @@ def test_model_endpoints() -> None:
 def test_ws_control_roundtrip_and_stale_rejection() -> None:
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         welcome = _recv_until(ws, "welcome")
-        assert welcome["protocol"] == "0.4"
-        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.4"})
+        assert welcome["protocol"] == "0.5"
+        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.5"})
         ws.send_json({"type": "set_armed", "seq": 1, "armed": True})
         ws.send_json({"type": "joint_targets", "seq": 2, "targets": {"shoulder_pan": 0.3}})
         st = _recv_until(ws, "state")
@@ -172,3 +172,21 @@ def test_camera_endpoints(tmp_path, monkeypatch) -> None:  # type: ignore[no-unt
         assert f.status_code == 200 and struct.unpack(">II", f.content[16:24]) == (80, 60)
         assert c.get(f"/api/episodes/{eid}/frames/front.png?i=999999").status_code == 404
         assert c.get(f"/api/episodes/{eid}/frames/nope.png").status_code == 404
+
+
+def test_seeded_task_start_over_api(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    from openteleop.api import server
+
+    monkeypatch.setattr(server, "DATA_DIR", tmp_path)
+    with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+        assert {t["id"] for t in c.get("/api/tasks").json()} >= {"place_in_box", "stack_blue_on_red"}
+        ws.send_json({"type": "task_start", "seq": 1, "task_id": "place_in_box", "seed": 4242})
+        st = _recv_until(ws, "state")
+        while st["task"] is None or st["task"]["seed"] != 4242:
+            st = _recv_until(ws, "state")
+        assert st["task"]["task_id"] == "place_in_box" and "in_container" in st["task"]["checks"]
+        ws.send_json({"type": "task_start", "seq": 2, "task_id": "place_in_box", "seed": -1})
+        assert _recv_until(ws, "error")["code"] == "invalid_message"
+        ws.send_json({"type": "task_abort", "seq": 3})
+        saved = _recv_until(ws, "episode_saved")["episode"]
+        assert c.get(f"/api/episodes/{saved['id']}").json()["scene_seed"] == 4242

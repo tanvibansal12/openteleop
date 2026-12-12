@@ -1,6 +1,6 @@
 // OpenTeleop wire protocol v0.1 — mirrors backend/openteleop/api/protocol.py.
 // SI units. World frame: +Z up, right-handed. Quaternions are (w, x, y, z).
-export const PROTOCOL_VERSION = '0.4'
+export const PROTOCOL_VERSION = '0.5'
 
 export type Vec3 = [number, number, number]
 export type QuatWXYZ = [number, number, number, number]
@@ -92,6 +92,7 @@ export interface TaskState {
   time_limit: number
   checks: Record<string, boolean> // in_zone, resting, released, (all_arms)
   arms_contacted: string[]
+  seed: number | null // object layout seed; null = default layout
   dwell: number
   dwell_required: number
   episode_id: string | null
@@ -175,7 +176,7 @@ export type ClientCommand =
   | { type: 'record_stop'; outcome: Outcome }
   | { type: 'playback_start'; episode_id: string; mode: PlaybackMode }
   | { type: 'playback_control'; action: 'pause' | 'resume' | 'stop' | 'seek'; t?: number }
-  | { type: 'task_start'; task_id: string }
+  | { type: 'task_start'; task_id: string; seed?: number | null }
   | { type: 'task_abort' }
   | { type: 'reset' }
   | { type: 'stop' }

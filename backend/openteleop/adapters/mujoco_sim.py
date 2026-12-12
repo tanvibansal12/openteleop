@@ -119,14 +119,51 @@ class MujocoAdapter:
             g = a.gripper
             self.data.ctrl[act] = g.ctrl_closed + float(np.clip(o, 0.0, 1.0)) * (g.ctrl_open - g.ctrl_closed)
 
-    def reset(self) -> None:
-        """Deterministic reset: qpos0 for objects, registry home for the arms, zero velocity."""
+    def reset(self, seed: int | None = None) -> None:
+        """Deterministic reset: registry home for the arms, zero velocity, and objects at the
+        scene's default layout (seed None) or at a layout drawn from `seed`."""
         mujoco.mj_resetData(self.model, self.data)
+        if seed is not None:
+            self._place_objects(seed)
         home = np.array(self.robot.home)
         self.data.qpos[self.arm_qadr] = home
         self.set_joint_targets(home)
         self.set_grippers(np.array([a.gripper_home for a in self.robot.arms]))
         mujoco.mj_forward(self.model, self.data)
+
+    def _place_objects(self, seed: int) -> None:
+        """Seeded object layout: uniform positions in the robot's object region with a minimum
+        centre spacing of 2.2 cube widths (room for the gripper), uniform yaw within
+        +/- object_yaw_range, resting on the surface. Deterministic for a given seed."""
+        r = self.robot
+        rng = np.random.default_rng(seed)
+        (x0, x1), (y0, y1) = r.object_region
+        h = r.cube_half_size
+        min_sep = 2.2 * 2.0 * h
+        placed: list[NDArray[np.float64]] = []
+        # Greedy placement can dead-end in a narrow region (e.g. ALOHA's 60 x 200 mm strip), so a
+        # failed layout is resampled from scratch; the rng stream keeps it deterministic per seed.
+        for _layout in range(1_000):
+            placed = []
+            for _ in range(len(self.object_ids)):
+                for _attempt in range(200):
+                    p = np.array([rng.uniform(x0, x1), rng.uniform(y0, y1)])
+                    if all(np.linalg.norm(p - q) >= min_sep for q in placed):
+                        placed.append(p)
+                        break
+                else:
+                    break  # dead end: resample the whole layout
+            if len(placed) == len(self.object_ids):
+                break
+        else:
+            raise ValueError(
+                f"{r.id}: cannot place {len(self.object_ids)} objects {min_sep:.3f} m apart in {r.object_region}"
+            )
+        m, d = self.model, self.data
+        for b, p in zip(self.object_ids, placed):
+            adr = int(m.jnt_qposadr[int(m.body_jntadr[b])])
+            yaw = float(rng.uniform(-r.object_yaw_range, r.object_yaw_range))
+            d.qpos[adr : adr + 7] = [p[0], p[1], h + 0.0005, np.cos(yaw / 2), 0.0, 0.0, np.sin(yaw / 2)]
 
     def stop(self) -> None:
         """Hold the current measured position."""
