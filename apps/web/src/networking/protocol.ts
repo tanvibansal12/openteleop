@@ -31,6 +31,7 @@ export interface Capabilities {
   license: string
   backend: string
   simulated: boolean
+  hardware: { untested: boolean; optional: string[] } | null
   scene: string
   topology: string
   control_modes: string[]
@@ -167,7 +168,7 @@ export type InputSource = 'gizmo' | 'ee_drag' | 'keyboard' | 'jog' | 'joint_slid
 export type ClientCommand =
   | { type: 'hello'; protocol: string }
   | { type: 'ping'; client_time: number }
-  | { type: 'select_robot'; robot_id: string; scene: string }
+  | { type: 'select_robot'; robot_id: string; scene: string; backend?: 'mujoco' | 'hardware' }
   | { type: 'set_armed'; armed: boolean }
   | { type: 'joint_targets'; targets: Record<string, number>; source?: InputSource }
   | { type: 'cartesian_target'; frame: 'world'; position: Vec3; quaternion: QuatWXYZ | null; source?: InputSource; arm?: string }
