@@ -103,8 +103,16 @@ See [EPISODES.md](EPISODES.md).
   *`test_lerobot_export.py` (channel mapping, downsampling, refusal of non-uniform / non-finite
   episodes, selection) and a round trip that loads the dataset back with LeRobot 0.7.1 (CI job
   `lerobot`); ALOHA export verified by hand (2 episodes, 500 frames at 50 fps).* **Simulator units
-  (rad, normalised gripper), not LeRobot's real-robot units; no camera images.**
-- ☐ Camera observations (needs offscreen rendering).
+  (rad, normalised gripper), not LeRobot's real-robot units.**
+- ✅ Camera observations: registry cameras per robot (SO-101 front + wrist, Panda front + overhead,
+  ALOHA operator view + two wrist cams), rendered on demand from recorded state on a worker thread,
+  live preview in the UI, `observation.images.*` in the LeRobot export (PNG or `--video`).
+  *`test_cameras.py` (render of recorded state equals the live render pixel-exactly, lit and
+  non-blank images for every robot camera, batching and validation, PNG encoder, look-at maths);
+  LeRobot round trip compares every exported image with an independent render (exact for PNG);
+  video verified by hand (mean error 1.7–2.2/255); browser: 3 ALOHA cameras streaming at ~5 Hz with
+  no control overruns and RTF 1.000.* **Synthetic renders, not real camera images; no camera noise,
+  distortion or exposure model.**
 - ✅ Local task with deterministic success check: place the red cube in the zone
   ([TASKS.md](TASKS.md)). Attempts are auto-recorded and auto-labelled; manual labels are refused
   while a task runs. *`test_tasks.py` (success on both robots, held-in-zone and released-outside

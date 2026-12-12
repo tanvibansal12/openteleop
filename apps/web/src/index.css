@@ -163,3 +163,7 @@ select.outcome.success { color: var(--ok); } select.outcome.failure { color: var
 .arm-tabs .btn-xs { margin-left: -1px; border-radius: 0; text-transform: none; letter-spacing: 0; }
 .arm-tabs .btn-xs.on { background: var(--bg-2); color: var(--fg-strong); border-color: #666; }
 .arm-label { color: var(--fg-dim); font-size: 10px; text-transform: uppercase; letter-spacing: 0.08em; padding: 6px 0 2px; border-top: 1px solid var(--line); }
+
+.cam { margin: 0 0 6px; }
+.cam img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #0a0a0a; border: 1px solid var(--line); }
+.cam figcaption { color: var(--fg-dim); font-size: 10px; padding-top: 2px; }

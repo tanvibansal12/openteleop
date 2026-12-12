@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  MUJOCO_GL: egl # headless rendering for camera tests (no display on the runners)
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -43,6 +46,8 @@ jobs:
             robots/_vendor
             apps/web/public/models
           key: assets-${{ hashFiles('scripts/fetch_assets.sh') }}
+      - name: Headless OpenGL for camera rendering (EGL + Mesa software rasteriser)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
       - name: Setup
         run: PYTHON=python${{ matrix.python }} ./scripts/setup.sh
       - name: Check
@@ -63,6 +68,8 @@ jobs:
         with:
           path: robots/_vendor
           key: menagerie-${{ hashFiles('scripts/fetch_assets.sh') }}
+      - name: Headless OpenGL for camera rendering (EGL + Mesa software rasteriser)
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libegl1 libegl-mesa0 libgl1-mesa-dri
       - name: Install
         run: |
           ./scripts/fetch_assets.sh

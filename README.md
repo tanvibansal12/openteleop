@@ -26,7 +26,8 @@ What works today (all verified by tests and/or in the browser):
 * Safety layer: arming, stop, joint/workspace/velocity limits, stale-command rejection, watchdog.
 * Recording at 100 Hz (actions, joint/EE/object state, contact forces, events, outcome labels),
   kinematic state replay, bit-exact physics command replay with measured divergence, JSON/NPZ
-  export, and export to a LeRobot (v3.0) dataset in simulator units. See
+  export, and export to a LeRobot (v3.0) dataset in simulator units with camera images (synthetic
+  MuJoCo renders of the recorded state; live camera previews in the UI). See
   [docs/EPISODES.md](docs/EPISODES.md).
 * Pick-and-place (single arm) and handover (bimanual) tasks with a deterministic, simulator-evaluated success
   check; every attempt is recorded and labelled automatically. See [docs/TASKS.md](docs/TASKS.md).

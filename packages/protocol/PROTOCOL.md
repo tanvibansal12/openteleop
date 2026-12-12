@@ -67,6 +67,9 @@ controlling client; the frontend uses it to measure command→state latency.
 * `GET /api/scenes`
 * `GET /api/tasks` — task specs and the robots each supports.
 * `GET /api/robots/{id}/scenes/{scene}/model` — bodies, geoms (body-relative pose, rgba, group), mesh table.
+* Cameras: `GET /api/cameras/{camera}.png?w=&h=` renders the current simulation state (PNG);
+  `GET /api/episodes/{id}/frames/{camera}.png?i=&w=&h=` renders recorded tick `i`. Capabilities list
+  `cameras` and `camera_resolution` `[width, height]`; sizes are limited to 1–1024 px.
 * Episodes: `GET /api/episodes`, `GET/PATCH/DELETE /api/episodes/{id}`, `GET /api/episodes/{id}/trajectory`, `GET /api/episodes/{id}/export.json`, `GET /api/episodes/{id}/export.npz` — see [docs/EPISODES.md](../../docs/EPISODES.md).
 * `GET /api/robots/{id}/scenes/{scene}/meshes.bin` — `float32[vert_floats]` then `uint32[face_ints]`, little endian.
 
