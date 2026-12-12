@@ -1,0 +1,80 @@
+# Runs exactly what a contributor runs locally: scripts/setup.sh, then scripts/check.sh
+# (ruff, ruff format, mypy --strict, pytest, tsc, oxlint, vitest, vite build).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: check (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.13"] # supported range (MuJoCo has no 3.14+ wheels yet)
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Cache fetched assets (pinned Menagerie commit, checksummed hand model)
+        uses: actions/cache@v4
+        with:
+          path: |
+            robots/_vendor
+            apps/web/public/models
+          key: assets-${{ hashFiles('scripts/fetch_assets.sh') }}
+      - name: Setup
+        run: PYTHON=python${{ matrix.python }} ./scripts/setup.sh
+      - name: Check
+        run: ./scripts/check.sh
+
+  # LeRobot dataset export round trip through LeRobot itself (pulls in PyTorch, so it is kept
+  # out of the default dev install and runs as its own job). CPU-only torch wheels.
+  lerobot:
+    name: LeRobot export round trip
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/cache@v4
+        with:
+          path: robots/_vendor
+          key: menagerie-${{ hashFiles('scripts/fetch_assets.sh') }}
+      - name: Install
+        run: |
+          ./scripts/fetch_assets.sh
+          python -m venv backend/.venv
+          backend/.venv/bin/pip install -q --upgrade pip
+          # Exact, ABI-matched CPU pair (torchvision 0.29.x is built for torch 2.14; see pyproject).
+          backend/.venv/bin/pip install -q torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
+          backend/.venv/bin/pip install -q -e "backend[dev,lerobot]" torch==2.14.1 torchvision==0.29.1 \
+            --extra-index-url https://download.pytorch.org/whl/cpu
+          backend/.venv/bin/python -c "import torch, torchvision; print('torch', torch.__version__, 'torchvision', torchvision.__version__)"
+      - name: Test
+        working-directory: backend
+        env:
+          OPENTELEOP_REQUIRE_LEROBOT: "1" # fail, don't skip, if LeRobot did not install
+        run: .venv/bin/python -m pytest -q tests/test_lerobot_export.py

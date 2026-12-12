@@ -1,0 +1,110 @@
+import json
+import os
+from pathlib import Path
+
+import numpy as np
+import pytest
+from test_recording import _record_pick  # pytest's rootdir import mode puts tests/ on sys.path
+
+from openteleop.recording.episode import Episode, EpisodeStore
+from openteleop.recording.lerobot_export import episode_frames, export_lerobot, select_episodes, task_text
+
+
+@pytest.fixture(scope="module")
+def so101_episode() -> Episode:
+    _, ep = _record_pick("so101")
+    assert isinstance(ep, Episode)
+    return ep
+
+
+def test_frames_map_episode_channels(so101_episode: Episode) -> None:
+    ep = so101_episode
+    a, n = ep.arrays, ep.meta["n_samples"]
+    fr = episode_frames(ep, fps=100)
+    assert len(fr) == n
+    st, act, env = fr.columns["observation.state"], fr.columns["action"], fr.columns["observation.environment_state"]
+    assert st.dtype == act.dtype == env.dtype == np.float32
+    nj = len(ep.meta["arm_joints"])
+    assert st.shape == (n, nj + len(ep.meta["gripper_joints"])) and act.shape == (n, nj + len(ep.meta["arms"]))
+    assert np.allclose(st[:, :nj], a["obs_q"], atol=1e-6) and np.allclose(st[:, nj:], a["obs_gripper_q"], atol=1e-6)
+    assert np.allclose(act[:, :nj], a["action_q"], atol=1e-6)
+    assert np.allclose(act[:, nj:], a["action_gripper"], atol=1e-6)
+    n_obj = len(ep.meta["objects"])
+    assert env.shape == (n, 7 * n_obj)
+    assert np.allclose(env[:, : 3 * n_obj].reshape(n, n_obj, 3), a["object_pos"], atol=1e-6)
+    names = fr.features["action"]["names"]
+    assert names[0] == "shoulder_pan.pos" and names[-1] == "arm.gripper_opening"
+    for k, f in fr.features.items():
+        assert f["shape"] == (fr.columns[k].shape[1],) and len(f["names"]) == f["shape"][0]
+    assert fr.task == "pick cube_1"
+
+
+def test_downsampling_and_fps_validation(so101_episode: Episode) -> None:
+    ep = so101_episode
+    full = episode_frames(ep, fps=100)
+    half = episode_frames(ep, fps=25, environment_state=False)
+    assert "observation.environment_state" not in half.columns
+    assert np.array_equal(half.columns["action"], full.columns["action"][::4])
+    for bad in (30, 0, 200):
+        with pytest.raises(ValueError, match="fps"):
+            episode_frames(ep, fps=bad)
+
+
+def test_non_uniform_or_non_finite_episodes_are_refused(so101_episode: Episode) -> None:
+    ep = so101_episode
+    arrays = dict(ep.arrays)
+    arrays["t"] = arrays["t"].copy()
+    arrays["t"][10:] += 0.003  # a dropped / delayed tick
+    with pytest.raises(ValueError, match="uniform"):
+        episode_frames(Episode(ep.meta, arrays, ep.initial_state), fps=100)
+    arrays = dict(ep.arrays)
+    arrays["obs_q"] = arrays["obs_q"].copy()
+    arrays["obs_q"][5, 0] = np.nan
+    with pytest.raises(ValueError, match="non-finite"):
+        episode_frames(Episode(ep.meta, arrays, ep.initial_state), fps=100)
+
+
+def test_task_text_fallbacks() -> None:
+    assert task_text({"task_description": " Place the cube ", "task": "x"}) == "Place the cube"
+    assert task_text({"task": "pick"}) == "pick"
+    assert task_text({"task": "", "robot_id": "so101", "scene": "cubes"}) == "teleoperate so101 in scene cubes"
+
+
+def test_selection_filters_robot_and_outcome(tmp_path: Path, so101_episode: Episode) -> None:
+    store = EpisodeStore(tmp_path / "eps")
+    store.save(so101_episode)
+    eid = so101_episode.id
+    assert select_episodes(store, "so101", "success", None) == [eid]
+    assert select_episodes(store, "so101", "failure", None) == []
+    assert select_episodes(store, "franka_panda", "any", None) == []
+    with pytest.raises(ValueError, match="not matching"):
+        select_episodes(store, "so101", "failure", [eid])
+    with pytest.raises(KeyError):
+        select_episodes(store, "so101", "any", ["20000101T000000_abcdef"])
+
+
+def test_written_dataset_loads_in_lerobot(tmp_path: Path, so101_episode: Episode) -> None:
+    """Round trip through LeRobot itself (skipped unless the optional `lerobot` extra is installed;
+    CI's lerobot job sets OPENTELEOP_REQUIRE_LEROBOT=1 so a missing install fails instead)."""
+    if not os.environ.get("OPENTELEOP_REQUIRE_LEROBOT"):
+        pytest.importorskip("lerobot")
+    from lerobot.datasets.lerobot_dataset import LeRobotDataset
+
+    store = EpisodeStore(tmp_path / "eps")
+    store.save(so101_episode)
+    out = tmp_path / "ds"
+    s = export_lerobot(store, out, "so101", fps=50)
+    fr = episode_frames(so101_episode, fps=50)
+    assert s["total_frames"] == len(fr)
+    ds = LeRobotDataset("local/openteleop_so101", root=out)
+    assert ds.num_episodes == 1 and ds.num_frames == len(fr) and ds.fps == 50
+    k = len(fr) // 2
+    item = ds[k]
+    assert np.allclose(item["action"].numpy(), fr.columns["action"][k])
+    assert np.allclose(item["observation.state"].numpy(), fr.columns["observation.state"][k])
+    assert abs(float(item["timestamp"]) - k / 50) < 1e-6
+    assert item["task"] == "pick cube_1"
+    meta = json.loads((out / "meta" / "openteleop.json").read_text())
+    assert meta["episodes"][0]["openteleop_id"] == so101_episode.id and meta["simulated"] is True
+    with pytest.raises(FileExistsError):
+        export_lerobot(store, out, "so101")

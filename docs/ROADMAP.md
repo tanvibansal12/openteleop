@@ -50,7 +50,15 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
 - ✅ ALOHA gravity feed-forward in the controller (physics unchanged): static sag 15.7 → 0.0 mm.
   *`test_gravity.py` (sag removed with it, still present without it, closed-form check against
   inverse dynamics, actuator validation, bit-exact command replay).*
-- ☐ Hardware adapter skeleton for SO-101 via LeRobot. **Untested until physical validation.**
+- ✅ Hardware adapter **skeleton** for SO-101 via LeRobot (`adapters/so101_lerobot.py`):
+  `RobotAdapter` over LeRobot's `SO101Follower` (calibrated degrees ↔ rad, gripper % ↔ opening),
+  FK from the same compiled model, double activation gate (`activate=True` +
+  `OPENTELEOP_ENABLE_HARDWARE=so101`), never auto-calibrates, LeRobot `max_relative_target` always
+  set, targets clipped to joint limits. *`test_so101_hardware.py` against a fake follower (gates,
+  conversions, limit clip, FK equals the simulator's); constructs the real LeRobot 0.7.1 follower
+  and fails cleanly with no arm attached.* **Never run on a physical arm. Joint signs/zero offsets
+  and gripper range are placeholders. Not registered in the server/UI; the Runtime still assumes
+  the MuJoCo adapter.**
 
 ## M5 — Input methods
 
@@ -62,7 +70,14 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   synthetic-landmark end-to-end run through the real controller.* **Not yet tested with a real hand
   on a real webcam; thresholds untuned.**
 - ☐ Bimanual hand tracking, finger retargeting for dexterous hands.
-- ☐ Gamepad (browser Gamepad API) through the same intent pipeline.
+- ✅ Gamepad (browser Gamepad API, standard mapping) through the same intent pipeline: LT deadman,
+  left stick horizontal in the view frame, right stick vertical, A gripper, B STOP (any mode),
+  LB/RB arm switch; radial deadzone + squared response; the integrated target is kept within 3 cm
+  of the measured EE; deadman release holds at the measured pose. Recorded as source `gamepad`.
+  *8 vitest tests on synthetic pad snapshots; browser (synthetic `navigator.getGamepads`, real
+  backend): no motion without deadman, 35 mm move with it, 0.00 mm drift after release, A toggles
+  the gripper, B disarms.* **Not yet tried with a physical controller.** Orientation (pose-IK
+  robots) is not commandable from the pad.
 - ☐ Velocity-mode intents for continuous inputs (makes the watchdog meaningful for streaming).
 
 ## M6 — Data infrastructure ✅
@@ -82,7 +97,13 @@ See [EPISODES.md](EPISODES.md).
 - ✅ Episode list, outcome relabel, delete (with confirmation), EE path in 3D, joint plot
   (measured vs commanded) with playhead.
 - ✅ Export: strict JSON (non-finite → null) and NPZ. *`test_record_playback_export_over_api`.*
-- ☐ LeRobot dataset conversion (mapping documented; units conversion needs hardware validation).
+- ✅ LeRobot dataset export (format v3.0, written by LeRobot's own `LeRobotDataset` API):
+  `python -m openteleop.recording.lerobot_export --robot so101 --out DIR`; one robot per dataset,
+  outcome filter, fps downsampling, object poses as `observation.environment_state`.
+  *`test_lerobot_export.py` (channel mapping, downsampling, refusal of non-uniform / non-finite
+  episodes, selection) and a round trip that loads the dataset back with LeRobot 0.7.1 (CI job
+  `lerobot`); ALOHA export verified by hand (2 episodes, 500 frames at 50 fps).* **Simulator units
+  (rad, normalised gripper), not LeRobot's real-robot units; no camera images.**
 - ☐ Camera observations (needs offscreen rendering).
 - ✅ Local task with deterministic success check: place the red cube in the zone
   ([TASKS.md](TASKS.md)). Attempts are auto-recorded and auto-labelled; manual labels are refused
@@ -92,10 +113,10 @@ See [EPISODES.md](EPISODES.md).
 
 ## M7 — Release
 
-- ☐ CI (pytest, ruff, mypy, tsc, oxlint, vitest, vite build).
-- ✅ Frontend unit tests (vitest) for hand teleop. ☐ Protocol/type drift, model loader.
+- ✅ CI (GitHub Actions: `setup.sh` + `check.sh` on Python 3.11 and 3.13; LeRobot round-trip job).
+- ✅ Frontend unit tests (vitest) for hand teleop and gamepad. ☐ Protocol/type drift, model loader.
 - ☐ Protocol schema generated from one source (pydantic → JSON Schema → TS).
-- ☐ Demo recording, CONTRIBUTING.md.
+- ✅ CONTRIBUTING.md. ☐ Demo recording.
 
 ## Known limitations
 
