@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-PROTOCOL_VERSION = "0.4"
+PROTOCOL_VERSION = "0.5"
 
 
 class _Msg(BaseModel):
@@ -117,6 +117,7 @@ class PlaybackControl(_Msg):
 class TaskStart(_Msg):
     type: Literal["task_start"]
     task_id: str = Field(max_length=64)
+    seed: int | None = Field(default=None, ge=0, le=2**31 - 1)  # None = default layout
 
 
 class TaskAbort(_Msg):

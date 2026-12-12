@@ -101,6 +101,8 @@ class RobotSpec:
     # Object spawn region for scenes (world frame, metres).
     object_region: tuple[tuple[float, float], tuple[float, float]] = ((0.2, 0.3), (-0.1, 0.1))
     cube_half_size: float = 0.02
+    # Seeded task starts: cube yaw is drawn from [-object_yaw_range, +object_yaw_range] [rad].
+    object_yaw_range: float = 0.4
     # Model the vendor controller's gravity compensation (MuJoCo body `gravcomp`). Only
     # true when the real robot's own low-level controller compensates gravity.
     gravity_compensation: bool = False

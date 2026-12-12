@@ -74,13 +74,16 @@ class Runtime:
         self.armed = False
         self.reset()
 
-    def reset(self) -> None:
+    def reset(self, seed: int | None = None) -> None:
+        """Reset to the deterministic initial state: default object layout, or the layout drawn
+        from `seed` (recorded in episodes as scene_seed)."""
         # A reset is a state discontinuity: it ends the episode so command replay stays valid.
         self._end_task("failure", "reset")
         self.task = None
         self._end_recording("reset")
         self.playback = None
-        self.adapter.reset()
+        self.adapter.reset(seed)
+        self.scene_seed = seed
         home = np.array(self.robot.home)
         self.goal_q = home.copy()
         self.cmd_q = home.copy()
@@ -207,8 +210,9 @@ class Runtime:
                 self._close_task_episode()
 
     # ---- tasks --------------------------------------------------------------
-    def start_task(self, task_id: str) -> str:
-        """Load the task's scene (deterministic reset) and start a recording labelled with it."""
+    def start_task(self, task_id: str, seed: int | None = None) -> str:
+        """Load the task's scene (deterministic reset, optionally a seeded object layout) and
+        start a recording labelled with it."""
         spec = TASKS.get(task_id)
         if spec is None:
             raise CommandRejected("unknown_task", f"unknown task '{task_id}'")
@@ -217,6 +221,8 @@ class Runtime:
         if self.recorder is not None or self.playback is not None:
             raise CommandRejected("busy", "stop recording / playback before starting a task")
         self.load(self.robot.id, spec.scene)
+        if seed is not None:
+            self.reset(seed)
         monitor = TaskMonitor(spec, self)
         eid = self.start_recording(task=spec.title, control_mode=None)
         assert self.recorder is not None

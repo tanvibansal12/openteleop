@@ -33,7 +33,7 @@ class Recorder:
             "created": now.isoformat(timespec="seconds"),
             "robot_id": rt.robot.id,
             "scene": rt.scene,
-            "scene_seed": 0,
+            "scene_seed": rt.scene_seed,  # None = the scene's default object layout
             "task": task,
             "notes": notes,
             "outcome": "unlabeled",
