@@ -60,6 +60,14 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   and gripper range are placeholders. Not registered in the server/UI; the Runtime still assumes
   the MuJoCo adapter.**
 
+- ✅ Collision-aware commands: IK goals and joint commands are refused when their path would
+  push a link into the environment (> 5 mm) or into the robot / the other arm (> 1 mm); refused
+  IK targets are reported and not applied. *`test_collision.py` (target inside a box wall, arm
+  through the floor, Panda self-collision found by search, ALOHA arm-vs-arm, backing out allowed,
+  collision-free homes); every existing scripted grasp still passes (0 false refusals over 7260 IK
+  goals at the 5 mm environment tolerance); all-upper-limit poses on SO-101 / ALOHA are refused
+  (lower arm 27 mm into the shoulder, wrist 66 mm into the base).*
+
 ## M5 — Input methods
 
 - ✅ Keyboard Cartesian jog + gripper toggle + stop (`W/S A/D Q/E`, `G`, `Space`).
@@ -133,8 +141,7 @@ See [EPISODES.md](EPISODES.md).
 ## Known limitations
 
 - Loading a robot blocks the control loop briefly (counted as a control overrun).
-- IK ignores collisions; the arm can be driven into the ground plane or itself (MuJoCo contacts
-  will resist physically, but the IK does not plan around them).
+- Collision checking refuses colliding moves but does not plan around obstacles (no motion planner).
 - SO-101 orientation is not commandable (5 DoF); the drag controls position only.
 - Telemetry is JSON; fine for localhost, not tuned for remote operation.
 - Episode saves run in a worker thread; a very long episode (minutes) takes a moment to compress

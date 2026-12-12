@@ -103,7 +103,19 @@ Implemented and tested:
   disarmed and holds position. Client disconnect has the same effect.
 * Command rate limit (token bucket).
 
-Not implemented yet: self-collision / environment collision checking in IK.
+* **Collision-aware commands** (`kinematics/collision.py`): every IK goal and joint command is
+  checked along its joint-space path (samples every 0.05 rad, starting from the current setpoint)
+  using MuJoCo's own collision pipeline on a private MjData. A move that would push a link into
+  the environment by more than 5 mm, or into the robot itself (or the other arm) by more than
+  1 mm, is refused: a joint command gets a `collision` error, and an IK target is reported
+  (`ik.collision`, red marker) without being applied, so the robot holds its last safe target.
+  Ignored: contacts with free objects (grasping), contacts inside one gripper, and pairs already in
+  contact at home. Moves that reduce an existing penetration are always allowed, so an arm can
+  back out. The 5 mm environment tolerance is deliberate: scripted SO-101 tabletop grasps graze
+  the table by up to 2.1 mm (measured over 7260 IK goals), and a 1 mm rule would forbid them. Cost:
+  0.10–0.14 ms median per teleop command (p99 ≤ 1.3 ms); a large joint move takes 1–4 ms. This is a
+  filter, not a planner: it does not find a way around an obstacle, and it checks the commanded
+  path, not the physics (contact forces still come from MuJoCo).
 **No hardware path is enabled.** The SO-101 adapter (`adapters/so101_lerobot.py`) is an untested
 skeleton, not registered in the server: it requires explicit activation (`activate=True` and
 `OPENTELEOP_ENABLE_HARDWARE=so101`), an existing LeRobot calibration (never calibrates itself),
