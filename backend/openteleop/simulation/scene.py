@@ -1,7 +1,7 @@
 """Compose a simulation scene from a vendored robot MJCF without modifying it.
 
 Uses `mujoco.MjSpec` to add: a ground plane (the work surface, z = 0),
-the robot's extra sites (e.g. a TCP), and free-floating graspable cubes. Initial
+the robot's extra sites (e.g. a TCP) and cameras, and free-floating graspable cubes. Initial
 state is deterministic for a given (robot, scene, seed).
 """
 
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from openteleop.robots.registry import RobotSpec
+from openteleop.robots.registry import CameraSpec, RobotSpec
 
 SCENES = {
     "empty": "Robot only, on a ground plane.",
@@ -21,6 +21,40 @@ SCENES = {
 }
 
 CUBE_COLORS = ((0.85, 0.25, 0.2, 1.0), (0.2, 0.55, 0.85, 1.0), (0.95, 0.75, 0.2, 1.0))
+
+
+def lookat_quat(
+    pos: tuple[float, float, float],
+    target: tuple[float, float, float],
+    up: tuple[float, float, float] = (0.0, 0.0, 1.0),
+) -> list[float]:
+    """Camera orientation (w,x,y,z) looking from pos at target, `up` as the image's up direction.
+
+    MuJoCo cameras look along their local -z with +y up: x = forward x up, y = x x forward.
+    All vectors are in the camera's parent frame.
+    """
+    f = np.subtract(target, pos).astype(float)
+    f /= np.linalg.norm(f)
+    x = np.cross(f, np.asarray(up, dtype=float))
+    if np.linalg.norm(x) < 1e-9:
+        raise ValueError("camera forward direction is parallel to `up`: choose another up")
+    x /= np.linalg.norm(x)
+    y = np.cross(x, f)
+    mat = np.column_stack([x, y, -f]).ravel()
+    q = np.empty(4)
+    mujoco.mju_mat2Quat(q, mat)
+    return q.tolist()
+
+
+def _add_camera(spec: mujoco.MjSpec, robot: RobotSpec, c: CameraSpec) -> None:
+    body = spec.worldbody if c.body == "world" else spec.body(c.body)
+    if body is None:
+        raise ValueError(f"{robot.id}: body '{c.body}' for camera '{c.name}' not found")
+    if c.lookat is not None:
+        quat = lookat_quat(c.pos, c.lookat, c.up)
+    else:
+        quat = list(c.quat)
+    body.add_camera(name=c.name, pos=list(c.pos), quat=quat, fovy=c.fovy)
 
 
 @dataclass(frozen=True)
@@ -43,6 +77,33 @@ def build_scene(robot: RobotSpec, scene: str = "cubes", seed: int = 0) -> BuiltS
         if body is None:
             raise ValueError(f"{robot.id}: body '{s.body}' for site '{s.name}' not found")
         body.add_site(name=s.name, pos=list(s.pos), quat=list(s.quat), group=3)
+
+    for c in robot.extra_cameras:
+        _add_camera(spec, robot, c)
+
+    # Lighting for rendered observations. Vendored robot files carry no lights (Menagerie keeps
+    # them in scene.xml, which we do not load), leaving only the dim headlight. Directional key
+    # light from above-front plus a weaker fill from the side; shadows from the key only.
+    world.add_light(
+        name="key",
+        pos=[0.3, -0.6, 2.0],
+        dir=[-0.15, 0.3, -1.0],
+        type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+        diffuse=[0.75, 0.75, 0.75],
+        specular=[0.2, 0.2, 0.2],
+        castshadow=True,
+    )
+    world.add_light(
+        name="fill",
+        pos=[-1.0, 0.8, 1.5],
+        dir=[0.6, -0.5, -0.6],
+        type=mujoco.mjtLightType.mjLIGHT_DIRECTIONAL,
+        diffuse=[0.35, 0.35, 0.35],
+        specular=[0.0, 0.0, 0.0],
+        castshadow=False,
+    )
+    spec.visual.headlight.ambient = [0.25, 0.25, 0.25]
+    spec.visual.headlight.diffuse = [0.3, 0.3, 0.3]
 
     if robot.gravity_compensation:
         for body in spec.bodies:

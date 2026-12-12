@@ -142,3 +142,33 @@ def test_task_flow_over_api(tmp_path, monkeypatch) -> None:  # type: ignore[no-u
         assert saved["outcome"] == "failure" and saved["task"].startswith("Place the red cube")
         ws.send_json({"type": "task_start", "seq": 3, "task_id": "nope"})
         assert _recv_until(ws, "error")["code"] == "unknown_task"
+
+
+def test_camera_endpoints(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    import struct
+
+    from openteleop.api import server
+
+    monkeypatch.setattr(server, "DATA_DIR", tmp_path)
+    with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+        caps = _recv_until(ws, "welcome")["capabilities"]
+        assert caps["cameras"] == ["front", "wrist_cam"] and caps["camera_resolution"] == [320, 240]
+        r = c.get("/api/cameras/front.png")
+        assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+        assert struct.unpack(">II", r.content[16:24]) == (320, 240)
+        assert struct.unpack(">II", c.get("/api/cameras/wrist_cam.png?w=64&h=48").content[16:24]) == (64, 48)
+        assert c.get("/api/cameras/nope.png").status_code == 404
+        assert c.get("/api/cameras/front.png?w=5000").status_code == 422
+        # Episode frames render from recorded qpos.
+        ws.send_json({"type": "record_start", "seq": 1, "task": "cam"})
+        _recv_until(ws, "recording_started")
+        for _ in range(5):
+            _recv_until(ws, "state")
+        ws.send_json({"type": "record_stop", "seq": 2, "outcome": "unlabeled"})
+        eid = _recv_until(ws, "episode_saved")["episode"]["id"]
+        meta = c.get(f"/api/episodes/{eid}").json()
+        assert meta["cameras"] == ["front", "wrist_cam"] and "rendered on demand" in meta["images"]
+        f = c.get(f"/api/episodes/{eid}/frames/front.png?i=0&w=80&h=60")
+        assert f.status_code == 200 and struct.unpack(">II", f.content[16:24]) == (80, 60)
+        assert c.get(f"/api/episodes/{eid}/frames/front.png?i=999999").status_code == 404
+        assert c.get(f"/api/episodes/{eid}/frames/nope.png").status_code == 404

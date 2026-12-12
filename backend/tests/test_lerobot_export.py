@@ -7,7 +7,16 @@ import pytest
 from test_recording import _record_pick  # pytest's rootdir import mode puts tests/ on sys.path
 
 from openteleop.recording.episode import Episode, EpisodeStore
-from openteleop.recording.lerobot_export import episode_frames, export_lerobot, select_episodes, task_text
+from openteleop.recording.lerobot_export import (
+    episode_frames,
+    export_lerobot,
+    image_features,
+    select_episodes,
+    task_text,
+)
+from openteleop.robots.registry import get_robot
+from openteleop.simulation.cameras import CameraRenderer
+from openteleop.simulation.scene import build_scene
 
 
 @pytest.fixture(scope="module")
@@ -104,7 +113,31 @@ def test_written_dataset_loads_in_lerobot(tmp_path: Path, so101_episode: Episode
     assert np.allclose(item["observation.state"].numpy(), fr.columns["observation.state"][k])
     assert abs(float(item["timestamp"]) - k / 50) < 1e-6
     assert item["task"] == "pick cube_1"
+    # Images: default = the robot's cameras; each must equal an independent render of that
+    # frame's recorded qpos (PNG frames are lossless, LeRobot returns CHW float in [0, 1]).
+    robot = get_robot("so101")
+    assert s["cameras"] == list(robot.cameras)
+    w, h = robot.camera_resolution
+    qpos = so101_episode.arrays["qpos"][::2][k]  # fps 50 = every 2nd control tick
+    with CameraRenderer(build_scene(robot, so101_episode.meta["scene"]).model) as r:
+        for cam in robot.cameras:
+            img = item[f"observation.images.{cam}"]
+            assert tuple(img.shape) == (3, h, w)
+            expected = r.render(qpos, cam, w, h)[0]
+            got = np.round(img.numpy().transpose(1, 2, 0) * 255).astype(np.uint8)
+            assert np.array_equal(got, expected), cam
     meta = json.loads((out / "meta" / "openteleop.json").read_text())
     assert meta["episodes"][0]["openteleop_id"] == so101_episode.id and meta["simulated"] is True
     with pytest.raises(FileExistsError):
         export_lerobot(store, out, "so101")
+
+
+def test_image_feature_spec() -> None:
+    f = image_features(["front", "wrist_cam"], (320, 240), video=False)
+    assert f["observation.images.front"] == {
+        "dtype": "image",
+        "shape": (240, 320, 3),
+        "names": ["height", "width", "channels"],
+    }
+    assert image_features(["front"], (64, 48), video=True)["observation.images.front"]["dtype"] == "video"
+    assert image_features([], (64, 48), video=False) == {}

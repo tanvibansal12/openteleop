@@ -346,6 +346,8 @@ class Runtime:
             "sensors": list(r.sensors),
             "optional": sorted(caps.optional),
             "notes": list(r.notes),
+            "cameras": list(r.cameras),
+            "camera_resolution": list(r.camera_resolution),
             "control": {
                 "gravity_feedforward": r.gravity_feedforward,
                 "gravity_compensation_physics": r.gravity_compensation,

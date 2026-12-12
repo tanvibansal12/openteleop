@@ -48,6 +48,7 @@ from openteleop.recording.episode import Episode, EpisodeStore, Outcome
 from openteleop.robots.registry import REPO_ROOT, ROBOTS, get_robot
 from openteleop.runtime.runtime import Runtime
 from openteleop.safety.limits import CommandRejected, RateLimiter, SequenceGuard
+from openteleop.simulation.cameras import MAX_SIZE, CameraRenderer, encode_png
 from openteleop.simulation.geometry import mesh_blob, model_descriptor
 from openteleop.simulation.scene import SCENES, build_scene
 from openteleop.tasks.tasks import TASKS
@@ -98,6 +99,34 @@ class Hub:
         self.tasks: list[asyncio.Task[None]] = []
         self.store = EpisodeStore(DATA_DIR)
         self._saves: set[asyncio.Task[None]] = set()
+        # Camera rendering runs on renderer-owned worker threads, never in the control loop.
+        self._live_renderer: CameraRenderer | None = None
+        self._episode_renderers: dict[tuple[str, str], CameraRenderer] = {}
+
+    async def live_renderer(self) -> CameraRenderer:
+        """Renderer for the currently loaded model (recreated after a robot/scene switch)."""
+        model = self.rt.adapter.model
+        r = self._live_renderer
+        if r is None or r.model is not model:
+            if r is not None:
+                await asyncio.to_thread(r.close)
+            r = self._live_renderer = CameraRenderer(model)
+        return r
+
+    async def episode_renderer(self, robot_id: str, scene: str) -> CameraRenderer:
+        key = (robot_id, scene)
+        r = self._episode_renderers.get(key)
+        if r is None:
+            while len(self._episode_renderers) >= 2:  # bound GL contexts
+                old_key = next(iter(self._episode_renderers))
+                await asyncio.to_thread(self._episode_renderers.pop(old_key).close)
+            r = self._episode_renderers[key] = CameraRenderer(_model(robot_id, scene))
+        return r
+
+    def close_renderers(self) -> None:
+        for r in [self._live_renderer, *self._episode_renderers.values()]:
+            if r is not None:
+                r.close()
 
     def save_episode(self, ep: Episode) -> None:
         """Persist off the control loop (npz compression would cause overruns)."""
@@ -273,6 +302,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     yield
     for t in hub.tasks:
         t.cancel()
+    await asyncio.to_thread(hub.close_renderers)
 
 
 app = FastAPI(title="OpenTeleop", version=PROTOCOL_VERSION, lifespan=lifespan)
@@ -362,6 +392,53 @@ def list_episodes() -> list[dict[str, Any]]:
 def get_episode(episode_id: str) -> dict[str, Any]:
     ep = _load_episode(episode_id)
     return ep.meta | {"events": ep.events}
+
+
+def _png(img: Any) -> Response:
+    return Response(encode_png(img), media_type="image/png", headers={"Cache-Control": "no-store"})
+
+
+def _size(w: int | None, h: int | None, default: tuple[int, int]) -> tuple[int, int]:
+    width, height = w or default[0], h or default[1]
+    if not (1 <= width <= MAX_SIZE and 1 <= height <= MAX_SIZE):
+        raise HTTPException(422, f"image size must be within 1..{MAX_SIZE} px")
+    return width, height
+
+
+@app.get("/api/cameras/{camera}.png")
+async def live_camera(camera: str, w: int | None = None, h: int | None = None) -> Response:
+    """Render a camera at the current simulation state (live, or the replayed state during playback)."""
+    hb = _hub()
+    async with hb.lock:  # consistent snapshot of the configuration; rendering happens after release
+        qpos = hb.rt.adapter.data.qpos.copy()
+        renderer = await hb.live_renderer()
+        size = _size(w, h, hb.rt.robot.camera_resolution)
+    if camera not in renderer.cameras:
+        raise HTTPException(404, f"unknown camera '{camera}'")
+    frames = await asyncio.wrap_future(renderer.submit(qpos, camera, *size))
+    return _png(frames[0])
+
+
+@app.get("/api/episodes/{episode_id}/frames/{camera}.png")
+async def episode_frame(
+    camera: str, episode_id: str, i: int = 0, w: int | None = None, h: int | None = None
+) -> Response:
+    """Render a camera at recorded tick `i` from the episode's stored qpos."""
+    ep = await asyncio.to_thread(_load_episode, episode_id)
+    robot_id, scene = ep.meta["robot_id"], ep.meta["scene"]
+    if robot_id not in ROBOTS or scene not in SCENES:
+        raise HTTPException(404, "episode robot/scene is not available")
+    n = len(ep.arrays["qpos"])
+    if not 0 <= i < n:
+        raise HTTPException(404, f"tick {i} out of range 0..{n - 1}")
+    renderer = await _hub().episode_renderer(robot_id, scene)
+    if camera not in renderer.cameras:
+        raise HTTPException(404, f"unknown camera '{camera}'")
+    if ep.arrays["qpos"].shape[1] != renderer.model.nq:
+        raise HTTPException(409, "episode does not match the current model (nq differs)")
+    size = _size(w, h, ROBOTS[robot_id].camera_resolution)
+    frames = await asyncio.wrap_future(renderer.submit(ep.arrays["qpos"][i], camera, *size))
+    return _png(frames[0])
 
 
 @app.get("/api/episodes/{episode_id}/trajectory")

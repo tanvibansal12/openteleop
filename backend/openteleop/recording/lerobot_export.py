@@ -5,6 +5,9 @@ Mapping (one LeRobot frame per `stride` control ticks):
   observation.state              [obs_q (arm joints, all arms), obs_gripper_q (raw gripper joints)]
   action                         [action_q (joint setpoints after velocity limiting), action_gripper]
   observation.environment_state  [object_pos (n_obj, 3), object_quat (n_obj, 4)] flattened (sim only)
+  observation.images.<camera>    (H, W, 3) uint8 RGB, rendered from the recorded qpos of that frame
+                                 (pixel-identical to a live render at that tick; see
+                                 openteleop.simulation.cameras). Default: the robot's cameras.
 
 Units are the simulator's: rad / m for joints, raw MuJoCo gripper joint positions in the state,
 normalised gripper opening in [0, 1] (0 = closed) in the action. They are NOT LeRobot's
@@ -31,13 +34,18 @@ import numpy as np
 from numpy.typing import NDArray
 
 from openteleop.recording.episode import Episode, EpisodeStore
+from openteleop.robots.registry import get_robot
+from openteleop.simulation.cameras import CameraRenderer
+from openteleop.simulation.scene import build_scene
 
 OutcomeFilter = Literal["success", "failure", "unlabeled", "any"]
 
 DISCLAIMER = (
-    "Simulated OpenTeleop demonstrations in simulator units (rad, m, normalised gripper). "
-    "Not LeRobot real-robot units and not validated for training policies that run on hardware."
+    "Simulated OpenTeleop demonstrations in simulator units (rad, m, normalised gripper), with "
+    "synthetic MuJoCo-rendered images. Not LeRobot real-robot units and not validated for "
+    "training policies that run on hardware."
 )
+IMAGE_CHUNK = 128  # frames rendered per batch: bounds memory for long episodes
 
 
 @dataclass
@@ -104,6 +112,18 @@ def episode_frames(ep: Episode, fps: int, environment_state: bool = True) -> Fra
     return Frames(features, columns, task_text(m), fps)
 
 
+def image_features(cameras: list[str], size: tuple[int, int], video: bool) -> dict[str, dict[str, Any]]:
+    w, h = size
+    return {
+        f"observation.images.{c}": {
+            "dtype": "video" if video else "image",
+            "shape": (h, w, 3),
+            "names": ["height", "width", "channels"],
+        }
+        for c in cameras
+    }
+
+
 def select_episodes(store: EpisodeStore, robot_id: str, outcome: OutcomeFilter, ids: list[str] | None) -> list[str]:
     """Episode ids for one robot (a LeRobot dataset has one feature layout), oldest first."""
     rows = store.list()
@@ -130,8 +150,15 @@ def export_lerobot(
     outcome: OutcomeFilter = "success",
     episode_ids: list[str] | None = None,
     environment_state: bool = True,
+    cameras: list[str] | None = None,
+    image_size: tuple[int, int] | None = None,
+    video: bool = False,
 ) -> dict[str, Any]:
-    """Write a LeRobot dataset to `out` (must not exist). Returns a summary."""
+    """Write a LeRobot dataset to `out` (must not exist). Returns a summary.
+
+    cameras: None = the robot's registry cameras, [] = no images. image_size: (width, height).
+    video: store images as video (needs LeRobot's video encoder) instead of PNG frames.
+    """
     try:
         from lerobot.datasets.lerobot_dataset import LeRobotDataset
     except ImportError as e:  # pragma: no cover - depends on the optional extra
@@ -147,19 +174,45 @@ def export_lerobot(
     for ep, fr in zip(episodes, frames):
         if fr.features != features:
             raise ValueError(f"episode {ep.id} has a different layout (joints/objects) from {episodes[0].id}")
+    robot = get_robot(robot_id)
+    cams = list(robot.cameras) if cameras is None else list(cameras)
+    size = image_size or robot.camera_resolution
+    features = features | image_features(cams, size, video)
+    renderers: dict[str, CameraRenderer] = {}
+    if cams:
+        for scene in sorted({ep.meta["scene"] for ep in episodes}):
+            r = renderers[scene] = CameraRenderer(build_scene(robot, scene).model)
+            missing = [c for c in cams if c not in r.cameras]
+            if missing:
+                for rr in renderers.values():
+                    rr.close()
+                raise ValueError(f"unknown camera(s) {missing} for {robot_id}/{scene}; available: {r.cameras}")
+    stride = _fps_stride(float(episodes[0].meta["control_dt"]), fps)
     ds = LeRobotDataset.create(
         repo_id=repo_id or f"local/openteleop_{robot_id}",
         fps=fps,
         features={k: dict(v) for k, v in features.items()},
         root=out,
         robot_type=f"openteleop_sim_{robot_id}",
-        use_videos=False,
+        use_videos=video,
     )
-    for fr in frames:
-        for i in range(len(fr)):
-            ds.add_frame({k: v[i] for k, v in fr.columns.items()} | {"task": fr.task})
-        ds.save_episode()
-    ds.finalize()
+    try:
+        for ep, fr in zip(episodes, frames):
+            qpos = ep.arrays["qpos"][np.arange(0, len(ep.arrays["t"]), stride)]
+            if cams and qpos.shape[1] != renderers[ep.meta["scene"]].model.nq:
+                raise ValueError(f"episode {ep.id} does not match the current model (nq differs)")
+            for start in range(0, len(fr), IMAGE_CHUNK):
+                stop = min(start + IMAGE_CHUNK, len(fr))
+                images = {c: renderers[ep.meta["scene"]].render(qpos[start:stop], c, size[0], size[1]) for c in cams}
+                for i in range(start, stop):
+                    frame: dict[str, Any] = {k: v[i] for k, v in fr.columns.items()}
+                    frame |= {f"observation.images.{c}": images[c][i - start] for c in cams}
+                    ds.add_frame(frame | {"task": fr.task})
+            ds.save_episode()
+        ds.finalize()
+    finally:
+        for r in renderers.values():
+            r.close()
     summary: dict[str, Any] = {
         "source": "openteleop",
         "robot_id": robot_id,
@@ -171,6 +224,9 @@ def export_lerobot(
             for i, (ep, fr) in enumerate(zip(episodes, frames))
         ],
         "total_frames": sum(len(f) for f in frames),
+        "cameras": cams,
+        "image_size": {"width": size[0], "height": size[1]} if cams else None,
+        "images": "synthetic MuJoCo renders of the recorded state (not real camera images)" if cams else None,
         "units": {
             "joints": "rad (revolute) | m (prismatic), simulator joint zero",
             "gripper_state": "raw MuJoCo gripper joint position (rad or m)",
@@ -197,6 +253,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--outcome", choices=["success", "failure", "unlabeled", "any"], default="success")
     p.add_argument("--episodes", nargs="*", default=None, help="explicit episode ids (default: all matching)")
     p.add_argument("--no-environment-state", action="store_true", help="omit object poses")
+    p.add_argument("--cameras", nargs="*", default=None, help="camera names (default: the robot's; none: --cameras)")
+    p.add_argument("--image-size", nargs=2, type=int, metavar=("W", "H"), default=None, help="image size in px")
+    p.add_argument("--video", action="store_true", help="store images as video instead of PNG frames")
     p.add_argument("--data-dir", type=Path, default=default_dir, help=f"episode store (default {default_dir})")
     args = p.parse_args(argv)
     s = export_lerobot(
@@ -208,9 +267,15 @@ def main(argv: list[str] | None = None) -> int:
         outcome=args.outcome,
         episode_ids=args.episodes,
         environment_state=not args.no_environment_state,
+        cameras=args.cameras,
+        image_size=tuple(args.image_size) if args.image_size else None,
+        video=args.video,
     )
     secs = s["total_frames"] / s["fps"]
-    print(f"wrote {len(s['episodes'])} episodes, {s['total_frames']} frames ({secs:.1f} s) to {args.out}")
+    cams = ", ".join(s["cameras"]) or "none"
+    print(
+        f"wrote {len(s['episodes'])} episodes, {s['total_frames']} frames ({secs:.1f} s), cameras: {cams} -> {args.out}"
+    )
     print(DISCLAIMER)
     return 0
 

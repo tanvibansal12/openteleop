@@ -45,6 +45,23 @@ class SiteSpec:
 
 
 @dataclass(frozen=True)
+class CameraSpec:
+    """A camera injected at scene-build time (MuJoCo convention: looks along its -z, y up).
+
+    Orientation: `lookat` (a point in the parent frame: world or `body`) with `up` (a direction in
+    that frame), or an explicit `quat` in the parent frame.
+    """
+
+    name: str
+    pos: tuple[float, float, float]
+    body: str = "world"
+    lookat: tuple[float, float, float] | None = None
+    up: tuple[float, float, float] = (0.0, 0.0, 1.0)
+    quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
+    fovy: float = 60.0  # [deg] vertical field of view
+
+
+@dataclass(frozen=True)
 class ArmSpec:
     """One kinematic chain with its own end effector, IK problem and (optional) gripper."""
 
@@ -74,6 +91,10 @@ class RobotSpec:
     backends: tuple[str, ...] = ("mujoco",)
     sensors: tuple[str, ...] = ("joint_position", "joint_velocity")
     extra_sites: tuple[SiteSpec, ...] = ()
+    extra_cameras: tuple[CameraSpec, ...] = ()
+    # Cameras offered as observations (model cameras or extra_cameras), and their default size.
+    cameras: tuple[str, ...] = ()
+    camera_resolution: tuple[int, int] = (320, 240)  # (width, height) [px]
     # Axis-aligned workspace box in world frame [m]; Cartesian targets are clamped to it.
     workspace_min: tuple[float, float, float] = (-1.0, -1.0, 0.0)
     workspace_max: tuple[float, float, float] = (1.0, 1.0, 1.0)
@@ -150,6 +171,8 @@ SO101 = RobotSpec(
     object_region=((0.18, 0.26), (-0.08, 0.08)),
     cube_half_size=0.0125,
     place_zone=((0.20, 0.14), 0.035),
+    extra_cameras=(CameraSpec(name="front", pos=(0.62, 0.0, 0.36), lookat=(0.2, 0.0, 0.05), fovy=50.0),),
+    cameras=("front", "wrist_cam"),  # wrist_cam: Menagerie camera on the SO-101 camera mount
     notes=("Orientation is not independently controllable (5-DoF arm).",),
 )
 
@@ -181,6 +204,14 @@ FRANKA = RobotSpec(
     control_modes=("direct", "joint", "cartesian"),
     # Franka Hand TCP: 0.1034 m along the hand z axis (Franka documentation).
     extra_sites=(SiteSpec(name="tcp", body="hand", pos=(0.0, 0.0, 0.1034)),),
+    extra_cameras=(
+        CameraSpec(name="front", pos=(1.35, 0.0, 0.75), lookat=(0.5, 0.0, 0.1), fovy=50.0),
+        # Top-down view of the workspace; image up = world +x (away from the robot base).
+        CameraSpec(name="overhead", pos=(0.5, 0.0, 1.4), lookat=(0.5, 0.0, 0.0), up=(1.0, 0.0, 0.0), fovy=55.0),
+    ),
+    # No wrist camera: Menagerie's Panda has none, and an invented mount would not match any
+    # real setup. Fixed cameras only.
+    cameras=("front", "overhead"),
     workspace_min=(-0.85, -0.85, 0.0),
     workspace_max=(0.85, 0.85, 1.1),
     object_region=((0.45, 0.6), (-0.15, 0.15)),
@@ -232,6 +263,8 @@ ALOHA = RobotSpec(
     object_region=((-0.26, -0.20), (-0.05, 0.15)),
     cube_half_size=0.02,
     place_zone=((0.22, 0.05), 0.05),
+    # Menagerie's ALOHA cameras (wrist cams match a RealSense D405's field of view).
+    cameras=("teleoperator_pov", "wrist_cam_left", "wrist_cam_right"),
     # The sysID'd P gains alone sag ~16 mm at the neutral pose; physics stays unmodified.
     gravity_feedforward=True,
     notes=(
