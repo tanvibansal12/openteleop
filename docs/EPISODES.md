@@ -46,8 +46,38 @@ Episode boundaries: reset and robot switch end the current episode (saved, unlab
 they are state discontinuities that would invalidate command replay. Failed attempts are saved
 like any other episode.
 
-Not yet recorded: camera images (no camera rendering yet), operator "recovery" annotations beyond
-the event log, task-level success checks.
+Camera images are **not stored**: they are rendered on demand from the recorded `qpos` (see
+"Camera images" below). Not yet recorded: operator "recovery" annotations beyond the event log.
+
+## Camera images
+
+A MuJoCo render is a function of the model and the configuration (positions, then camera and
+light poses from `mj_camlight`). Rendering an episode's recorded `qpos[i]` therefore gives exactly
+the image a camera saw at tick `i`. This is checked pixel-exactly against a live render
+(`test_render_of_recorded_state_equals_live_render`). One subtlety: right after `mj_step`, MuJoCo's
+camera and light poses still describe the pre-integration state, so a naive live render lags by one
+physics substep. Rendering from the recorded state does not have that lag.
+
+Why not render live while recording: a 320×240 frame takes 6–9 ms on Apple Silicon, close to the
+10 ms control period, so 2–3 cameras would overrun the control loop. Rendering afterwards costs the
+loop nothing and allows any camera or resolution at export.
+
+| robot | cameras (registry order) | source |
+|---|---|---|
+| SO-101 | `front` (fixed, added), `wrist_cam` | Menagerie camera on the SO-101 camera mount |
+| Franka Panda | `front`, `overhead` (both fixed, added) | Menagerie's Panda has no wrist camera; none is invented |
+| ALOHA 2 | `teleoperator_pov`, `wrist_cam_left`, `wrist_cam_right` | Menagerie (wrist cams match a RealSense D405 field of view) |
+
+Default size 320×240. The scene builder adds a key light and a fill light: the vendored robot files
+have none, and renders were too dark to be useful (mean ~10/255). Images are **synthetic** renders,
+not real camera images.
+
+* `GET /api/episodes/{id}/frames/{camera}.png?i=TICK&w=&h=`: one frame from an episode.
+* `GET /api/cameras/{camera}.png?w=&h=`: the current simulation state (during replay, the replayed
+  state). The UI's Cameras panel polls this at ~5 Hz per camera. With ALOHA's three cameras
+  streaming, the control loop had no overruns and a real-time factor of 1.000 ± 0.002 (measured).
+* Rendering runs on a renderer-owned worker thread with its own GL context, never in the control
+  loop. Headless Linux needs `MUJOCO_GL=egl` (or `osmesa`); CI uses EGL with Mesa.
 
 ## Replay modes
 
@@ -85,7 +115,8 @@ cd backend && .venv/bin/python -m openteleop.recording.lerobot_export --robot so
 
 Options: `--fps` (must divide the 100 Hz control rate: 100, 50, 25, 20, 10 …), `--outcome`
 (`success` by default; `failure`, `unlabeled`, `any`), `--episodes ID …`, `--repo-id`,
-`--no-environment-state`, `--data-dir`. The output directory must not exist. The dataset is
+`--no-environment-state`, `--data-dir`, `--cameras NAME …` (default: the robot's cameras; `--cameras`
+with no names exports none), `--image-size W H`, `--video`. The output directory must not exist. The dataset is
 written by LeRobot's own `LeRobotDataset.create` / `add_frame` / `save_episode` (format v3.0), so
 it loads with `LeRobotDataset(repo_id, root=DIR)`.
 
@@ -94,6 +125,7 @@ it loads with `LeRobotDataset(repo_id, root=DIR)`.
 | `observation.state` | `[obs_q, obs_gripper_q]` | `<joint>.pos` |
 | `action` | `[action_q, action_gripper]` (absolute joint setpoints after velocity limiting) | `<joint>.pos`, `<arm>.gripper_opening` |
 | `observation.environment_state` | `[object_pos, object_quat]` flattened (simulator ground truth) | `<object>.x`, …, `<object>.qw`, … |
+| `observation.images.<camera>` | rendered from that frame's recorded `qpos` (H, W, 3) uint8 | `height`, `width`, `channels` |
 | `task` | `task_description`, else the recording's task label | |
 
 One robot per dataset (one feature layout); episodes are added oldest first, and
@@ -104,7 +136,15 @@ whose samples are not uniform in time, or contain non-finite values, are refused
 Units are the simulator's (rad / m, raw gripper joint position in the state, normalised opening in
 the action). LeRobot's real-robot convention for SO-101 is calibrated degrees and gripper 0–100 %,
 with a zero that depends on each arm's calibration; converting to it needs a measured
-calibration and is deliberately not done. No camera images (no offscreen rendering yet).
+calibration and is deliberately not done.
+
+Images default to PNG frames (`dtype: image`), which are lossless: every exported image loaded back
+through LeRobot 0.7.1 equals an independent render of that frame's state, pixel for pixel (tested).
+`--video` stores MP4 through LeRobot's encoder. It is lossy: the mean error was 1.7–2.2/255 in a
+round trip on macOS. LeRobot encodes video in a process pool, so on macOS (spawn start method) a
+script that calls `export_lerobot(..., video=True)` needs an `if __name__ == "__main__":` guard; the
+CLI already has one. Rendering costs about 7 ms per frame per camera, so expect a 15 s episode at
+30 fps with two cameras to take a few seconds to export.
 
 **These are simulated demonstrations. They have not been validated for training policies that run
 on real robots.**

@@ -6,6 +6,8 @@ is **verified**, not just written.
 ## Setup
 
 Requirements: Python **3.11–3.13** (MuJoCo has no 3.14+ wheels yet), Node.js **≥ 20**, git, curl.
+On headless Linux, camera rendering needs `MUJOCO_GL=egl` and Mesa EGL (`libegl1 libegl-mesa0
+libgl1-mesa-dri`), as in CI; macOS needs nothing extra.
 
 ```bash
 ./scripts/setup.sh   # pinned robot assets + hand model, backend/.venv, npm ci

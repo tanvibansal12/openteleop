@@ -1,5 +1,6 @@
 import { useTeleop, type ControlMode } from '../stores/teleop'
 import { TaskPanel } from '../tasks/TaskPanel'
+import { CameraPanel } from './CameraPanel'
 
 const MODES: { id: ControlMode; label: string; hint: string }[] = [
   { id: 'direct', label: 'Direct manipulation', hint: 'Drag the end effector; IK in the loop' },
@@ -56,6 +57,7 @@ export function LeftSidebar() {
         </select>
         <label className="check"><input type="checkbox" checked={showCollision} onChange={(e) => set({ showCollision: e.target.checked })} /> Collision geometry</label>
       </section>
+      <CameraPanel />
       {caps && (
         <section className="panel small">
           <header>Model</header>

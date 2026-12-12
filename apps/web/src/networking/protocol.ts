@@ -41,6 +41,8 @@ export interface Capabilities {
   sensors: string[]
   optional: string[]
   notes: string[]
+  cameras: string[]
+  camera_resolution: [number, number] // [width, height] px
   timing: { physics_dt: number; control_dt: number }
 }
 

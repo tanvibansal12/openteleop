@@ -51,6 +51,7 @@ unreachable targets are visible rather than hidden.
 | asyncio control loop (single process, single lock). | MuJoCo steps for these models take tens of µs; IK ≈0.1 ms. A thread/process split adds complexity without measured need. Overruns are counted and exposed (`control_overruns`); loading a new robot currently causes one. |
 | Episodes record **full MuJoCo state + raw ctrl + the initial integration state** (`mj_getState`), in addition to the semantic arrays. | Enables two honest replay modes: exact kinematic state replay, and physics re-execution from the identical initial state whose divergence is measured rather than assumed. Costs ~300 kB per 15 s compressed. |
 | Recording is sampled inside `Runtime.tick()`, saving runs in a worker thread. | Observation and action are synchronised by construction (same tick); npz compression never blocks the 100 Hz loop. |
+| **Camera images are rendered from recorded state, not stored or rendered live.** | A render is a function of `qpos` (verified pixel-exact against a live render), and a 320×240 frame costs 6–9 ms against a 10 ms control period. Episodes stay small, the control loop is unaffected, and any camera or resolution can be chosen at export. Rendering runs on a renderer-owned worker thread (GL contexts are thread-bound). |
 | JSON telemetry. | ~1–2 kB/msg at 30 Hz is negligible on localhost. Switch to binary (e.g. msgpack / flat float32) when camera streams or many clients appear. |
 
 ## 3. Conventions
