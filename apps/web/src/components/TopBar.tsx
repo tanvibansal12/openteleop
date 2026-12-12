@@ -18,7 +18,11 @@ export function TopBar() {
       <span className="sep" />
       <span className="mono">{caps?.display_name ?? '—'}</span>
       <span className={`pill ${status}`}><i />{status === 'open' ? 'connected' : status}</span>
-      <span className="pill"><i className={caps?.simulated ? 'sim' : ''} />{caps?.simulated ? 'MuJoCo sim' : '—'}</span>
+      {caps && !caps.simulated ? (
+        <span className="pill hw" title="Hardware backend: untested on a physical arm"><i />HARDWARE · untested</span>
+      ) : (
+        <span className="pill"><i className={caps ? 'sim' : ''} />{caps ? 'MuJoCo sim' : '—'}</span>
+      )}
       <span className="metric mono" title="Simulated time / real-time factor (measured over 1 s)">t {simTime.toFixed(1)} s · RTF {rtf.toFixed(2)}</span>
       <span className="metric mono" title="WebSocket ping round-trip, EWMA">RTT {rtt === null ? '—' : `${rtt.toFixed(1)} ms`}</span>
       <span className="metric mono" title="Command sent → first state reflecting it (includes ≤33 ms telemetry period + 10 ms control tick), EWMA">
@@ -37,7 +41,7 @@ export function TopBar() {
       >
         {armed ? 'Armed' : 'Arm'}
       </button>
-      <button className="btn" disabled={status !== 'open'} onClick={() => send({ type: 'reset' })}>Reset</button>
+      <button className="btn" disabled={status !== 'open' || caps?.simulated === false} title={caps?.simulated === false ? 'Not available on hardware' : undefined} onClick={() => send({ type: 'reset' })}>Reset</button>
       <button className="btn stop" disabled={status !== 'open'} onClick={() => send({ type: 'stop' })} title="Space">STOP</button>
     </div>
   )

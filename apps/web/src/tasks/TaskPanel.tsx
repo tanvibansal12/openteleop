@@ -32,7 +32,8 @@ export function TaskPanel() {
   const busy = useTeleop((s) => s.state?.recording != null || s.state?.playback != null)
   const send = useTeleop((s) => s.send)
   const [random, setRandom] = useState(true)
-  const available = tasks.filter((t) => robotId && t.robots.includes(robotId))
+  const simulated = useTeleop((s) => s.caps?.simulated ?? true)
+  const available = simulated ? tasks.filter((t) => robotId && t.robots.includes(robotId)) : []
 
   if (task) {
     const running = task.status === 'running'
@@ -69,7 +70,7 @@ export function TaskPanel() {
   return (
     <section className="panel">
       <header>Tasks</header>
-      {available.length === 0 && <div className="hint">No tasks for this robot.</div>}
+      {available.length === 0 && <div className="hint">{simulated ? 'No tasks for this robot.' : 'Tasks run in simulation only.'}</div>}
       {available.length > 0 && (
         <label className="check" title="Random cube positions and yaw from a seed recorded with the episode">
           <input type="checkbox" checked={random} onChange={(e) => setRandom(e.target.checked)} /> Random start (seeded)

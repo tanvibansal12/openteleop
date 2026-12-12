@@ -123,6 +123,27 @@ keeps LeRobot's per-step `max_relative_target` clamp and clips targets to joint 
 any use it needs robot-specific validation (joint signs, zero offsets, gripper range) and an
 independent physical emergency stop; the software STOP is not an e-stop.
 
+Not implemented yet: self-collision / environment collision checking in IK.
+**Hardware mode (untested on a physical arm).** `Runtime.load(..., hardware=adapter)` drives a
+`RobotAdapter`. The MuJoCo model becomes a **kinematic twin**: each control tick sends the
+velocity-limited setpoints to the arm, reads its measured state, and mirrors that into the twin
+(`mj_kinematics` + `mj_camlight`, no physics step). IK, telemetry, the 3D view, the watchdog,
+STOP and recording therefore work unchanged. Loading starts from the arm's measured pose (never a
+jump to the registry home), and the twin loads the robot only, with no simulated objects. Refused
+on hardware: reset, tasks, replay, camera renders (an image rendered from the twin is not an image
+of the real scene).
+
+The server enables it only with `OPENTELEOP_ENABLE_HARDWARE=so101` plus either
+`OPENTELEOP_SO101_PORT=<serial port>` or `OPENTELEOP_FAKE_HARDWARE=1`, which is a **fake** LeRobot
+bus (`adapters/fake_follower.py`) with servo-like dynamics and LeRobot's clamp, for development and
+tests. `GET /api/backends` reports availability and the reason. The SO-101 adapter itself requires
+`activate=True` and the same environment variable, never calibrates itself, keeps LeRobot's per-step
+`max_relative_target` clamp, and clips targets to the joint limits. It has only run against the
+fake bus. Before real use it needs robot-specific validation (joint signs, zero offsets, gripper
+range), low-speed trials with the arm unloaded, and an independent physical emergency stop. The
+software STOP is not an e-stop. A 100 Hz control rate with one bus write for the joints, one for the
+gripper and one read per tick has not been checked against the real Feetech bus timing.
+
 ## 6. Extending
 
 **Add a robot:** put the MJCF under `robots/_vendor/…` (or extend `scripts/fetch_assets.sh`), add a

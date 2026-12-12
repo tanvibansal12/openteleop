@@ -39,6 +39,7 @@ class SelectRobot(_Msg):
     type: Literal["select_robot"]
     robot_id: str
     scene: str = "cubes"
+    backend: Literal["mujoco", "hardware"] = "mujoco"  # hardware: gated, see GET /api/backends
 
 
 class SetArmed(_Msg):

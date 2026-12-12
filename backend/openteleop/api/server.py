@@ -238,7 +238,15 @@ class Hub:
                         get_robot(msg.robot_id)
                     except KeyError as e:
                         raise CommandRejected("unknown_robot", str(e)) from e
-                    self.rt.load(msg.robot_id, msg.scene)
+                    hardware = make_hardware(msg.robot_id) if msg.backend == "hardware" else None
+                    try:
+                        self.rt.load(msg.robot_id, msg.scene, hardware=hardware)
+                    except CommandRejected:
+                        raise
+                    except Exception as e:  # connection / calibration failures are reported, sim reloaded
+                        log.exception("hardware connect failed")
+                        self.rt.load(msg.robot_id, msg.scene)
+                        raise CommandRejected("hardware_error", f"{type(e).__name__}: {e}") from e
                     for cl in self.clients.values():
                         cl.state_slot = None  # drop pre-switch states
                     self.broadcast({"type": "robot_loaded", "capabilities": self.rt.capabilities_dict()})
@@ -303,6 +311,7 @@ async def lifespan(app: FastAPI):  # type: ignore[no-untyped-def]
     for t in hub.tasks:
         t.cancel()
     await asyncio.to_thread(hub.close_renderers)
+    hub.rt.close_hardware()
 
 
 app = FastAPI(title="OpenTeleop", version=PROTOCOL_VERSION, lifespan=lifespan)
@@ -405,10 +414,58 @@ def _size(w: int | None, h: int | None, default: tuple[int, int]) -> tuple[int, 
     return width, height
 
 
+HW_PORT_ENV = "OPENTELEOP_SO101_PORT"
+HW_FAKE_ENV = "OPENTELEOP_FAKE_HARDWARE"
+
+
+def hardware_status() -> dict[str, Any]:
+    """Whether the (UNTESTED) SO-101 hardware backend can be selected, and why not."""
+    from openteleop.adapters.so101_lerobot import ENABLE_ENV, ENABLE_VALUE
+
+    fake = os.environ.get(HW_FAKE_ENV) == "1"
+    port = os.environ.get(HW_PORT_ENV)
+    if os.environ.get(ENABLE_ENV) != ENABLE_VALUE:
+        reason = f"disabled: set {ENABLE_ENV}={ENABLE_VALUE} (untested; physical e-stop required)"
+    elif not (fake or port):
+        reason = f"no arm configured: set {HW_PORT_ENV}=<serial port> (or {HW_FAKE_ENV}=1 for the fake bus)"
+    else:
+        reason = None
+    return {
+        "robot_id": "so101",
+        "available": reason is None,
+        "reason": reason,
+        "bus": "fake (no arm)" if fake else (port or None),
+        "untested": True,
+    }
+
+
+def make_hardware(robot_id: str) -> Any:
+    """Construct the gated SO-101 adapter (real LeRobot bus, or the explicit fake bus)."""
+    status = hardware_status()
+    if robot_id != status["robot_id"]:
+        raise CommandRejected("hardware_unsupported", f"no hardware backend for {robot_id}")
+    if not status["available"]:
+        raise CommandRejected("hardware_disabled", status["reason"])
+    from openteleop.adapters.so101_lerobot import So101LerobotAdapter
+
+    if os.environ.get(HW_FAKE_ENV) == "1":
+        from openteleop.adapters.fake_follower import FakeSO101Follower
+
+        return So101LerobotAdapter("fake", activate=True, follower_factory=lambda p, n, m: FakeSO101Follower(p, n, m))
+    return So101LerobotAdapter(os.environ[HW_PORT_ENV], activate=True)
+
+
+@app.get("/api/backends")
+def list_backends() -> dict[str, Any]:
+    return {"mujoco": {"available": True}, "hardware": hardware_status()}
+
+
 @app.get("/api/cameras/{camera}.png")
 async def live_camera(camera: str, w: int | None = None, h: int | None = None) -> Response:
     """Render a camera at the current simulation state (live, or the replayed state during playback)."""
     hb = _hub()
+    if not hb.rt.simulated:
+        raise HTTPException(409, "camera renders are only available in simulation")
     async with hb.lock:  # consistent snapshot of the configuration; rendering happens after release
         qpos = hb.rt.adapter.data.qpos.copy()
         renderer = await hb.live_renderer()

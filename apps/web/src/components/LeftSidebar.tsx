@@ -1,6 +1,7 @@
 import { useTeleop, type ControlMode } from '../stores/teleop'
 import { TaskPanel } from '../tasks/TaskPanel'
 import { CameraPanel } from './CameraPanel'
+import { BackendPanel } from './BackendPanel'
 
 const MODES: { id: ControlMode; label: string; hint: string }[] = [
   { id: 'direct', label: 'Direct manipulation', hint: 'Drag the end effector; IK in the loop' },
@@ -41,13 +42,7 @@ export function LeftSidebar() {
           </button>
         ))}
       </section>
-      <section className="panel">
-        <header>Backend</header>
-        <label className="radio"><input type="radio" checked readOnly /> MuJoCo simulation</label>
-        <label className="radio disabled" title="Hardware adapters are not implemented. Real hardware will require explicit activation and an independent physical e-stop.">
-          <input type="radio" disabled /> Hardware <span className="dim">not implemented</span>
-        </label>
-      </section>
+      <BackendPanel />
       <section className="panel">
         <header>Scene</header>
         <select value={caps?.scene ?? 'cubes'} onChange={(e) => caps && select(caps.robot_id, e.target.value)}>

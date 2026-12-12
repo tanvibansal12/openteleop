@@ -57,8 +57,15 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   set, targets clipped to joint limits. *`test_so101_hardware.py` against a fake follower (gates,
   conversions, limit clip, FK equals the simulator's); constructs the real LeRobot 0.7.1 follower
   and fails cleanly with no arm attached.* **Never run on a physical arm. Joint signs/zero offsets
-  and gripper range are placeholders. Not registered in the server/UI; the Runtime still assumes
-  the MuJoCo adapter.**
+  and gripper range are placeholders.**
+- ✅ Runtime hardware mode: drives a `RobotAdapter` with MuJoCo as a kinematic twin of the measured
+  state; env-gated server backend (`select_robot.backend = "hardware"`, `GET /api/backends`); UI
+  backend selector with confirmation and an "untested" banner; fake LeRobot bus for development.
+  *`test_hardware_runtime.py` against the fake bus with a fake clock: twin mirrors the arm, starts
+  from the measured pose, joint and Cartesian (IK) targets reach the arm through both limiters,
+  STOP holds, sim-only features refused, robot switch disconnects; server gating tests; browser:
+  keyboard jog moved the measured EE exactly +30/0/−20 mm.* **Never run on a physical arm; the real
+  bus timing at 100 Hz is unverified.**
 
 - ✅ Collision-aware commands: IK goals and joint commands are refused when their path would
   push a link into the environment (> 5 mm) or into the robot / the other arm (> 1 mm); refused
