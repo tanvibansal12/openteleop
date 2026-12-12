@@ -102,11 +102,13 @@ Implemented and tested:
   disarmed and holds position. Client disconnect has the same effect.
 * Command rate limit (token bucket).
 
-Not implemented yet: self-collision / environment collision checking in IK, tracking-loss
-handling (needs webcam input), hardware separation beyond "no hardware adapter exists".
-**No hardware adapter exists.** When one is added it must require explicit activation,
-robot-specific validation and an independent physical emergency stop; the software STOP is not an
-e-stop.
+Not implemented yet: self-collision / environment collision checking in IK.
+**No hardware path is enabled.** The SO-101 adapter (`adapters/so101_lerobot.py`) is an untested
+skeleton, not registered in the server: it requires explicit activation (`activate=True` and
+`OPENTELEOP_ENABLE_HARDWARE=so101`), an existing LeRobot calibration (never calibrates itself),
+keeps LeRobot's per-step `max_relative_target` clamp and clips targets to joint limits. Before
+any use it needs robot-specific validation (joint signs, zero offsets, gripper range) and an
+independent physical emergency stop; the software STOP is not an e-stop.
 
 ## 6. Extending
 
@@ -117,22 +119,27 @@ and object/zone regions, then run the test suite: IK round-trip tests run per ar
 tests run per robot. The frontend needs no change (ALOHA was added this way).
 
 **Add an input device:** produce the same commands (`cartesian_target`, `joint_targets`,
-`gripper`) through the store's `send`. Keyboard jog (`useKeyboard.ts`) is the reference.
+`gripper`, `stop`) through the store's `send` with a `source` tag. Keyboard jog (`useKeyboard.ts`)
+is the simplest reference; the gamepad (`gamepad.ts` pure mapping + `gamepadController.ts`
+polling) shows a continuous device: deadman, target kept near the measured EE, hold on release.
 
 **Add a backend (hardware):** implement `RobotAdapter` (`adapters/base.py`). The runtime does
 validation, limits and IK; an adapter only executes validated joint position targets and reports
-measured state.
+measured state. `adapters/so101_lerobot.py` is the (untested) template. The Runtime itself still
+uses MuJoCo-only members of the sim adapter (`model`, `data`, `step`), so driving hardware also
+needs the Runtime split into a sim-only part and a backend-neutral part.
 
 ## 7. Layout
 
 ```
 backend/openteleop/
   api/          protocol.py (wire schema), server.py (REST + WebSocket hub, loops, watchdog)
-  adapters/     base.py (RobotAdapter protocol), mujoco_sim.py
+  adapters/     base.py (RobotAdapter protocol), mujoco_sim.py, so101_lerobot.py (untested skeleton)
   kinematics/   ik.py (DLS IK, FK)
   robots/       registry.py (RobotSpec entries)
   runtime/      runtime.py (intent → validated setpoints → adapter)
-  recording/    episode.py (format + store), recorder.py, playback.py (state / command)
+  recording/    episode.py (format + store), recorder.py, playback.py (state / command),
+                lerobot_export.py (LeRobot v3.0 dataset export, CLI)
   safety/       limits.py (pure validation/limiting functions)
   tasks/        tasks.py (TaskSpec registry, TaskMonitor success predicate)
   simulation/   scene.py (MjSpec composition), geometry.py (compiled-model export)
@@ -143,7 +150,8 @@ apps/web/src/
   stores/       teleop.ts (zustand)
   robots/       modelLoader.ts (MjModel geometry → Three.js)
   workspace/    Viewport, RobotModel, TargetGizmo, EeFrame, WorkspaceBox
-  controls/     JointPanel, GripperPanel, CartesianPanel, IkPanel, keyboard
+  controls/     JointPanel, GripperPanel, CartesianPanel, IkPanel, keyboard,
+                gamepad (pure mapping + tests), gamepadController, GamepadPanel
   handtracking/ oneEuro, gestures, handTeleop (pure state machine + tests), mediapipe,
                 webcamController, WebcamPanel
   recording/    RecordingControls, EpisodeList, PlaybackBar, TrajectoryPlot, api.ts

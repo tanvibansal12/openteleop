@@ -76,13 +76,35 @@ how you find out.
 * `GET /api/episodes/{id}/trajectory` — downsampled series for plots (not for training).
 * `PATCH /api/episodes/{id}` `{outcome?, notes?}`, `DELETE /api/episodes/{id}`.
 
-## Path to LeRobot
+## LeRobot export
 
-Not implemented. The natural mapping is `observation.state = [obs_q, obs_gripper_q]`,
-`action = [action_q, action_gripper]` (absolute joint position targets), `fps = 100` (or
-downsampled), episode index from the store, `observation.images.*` once camera rendering exists.
-For SO-101, LeRobot's real-robot convention expresses joints in calibrated servo units/degrees,
-so a units conversion layer will be required and must be validated against hardware.
+```bash
+backend/.venv/bin/pip install -e "backend[lerobot]"     # optional: pulls in LeRobot + PyTorch
+cd backend && .venv/bin/python -m openteleop.recording.lerobot_export --robot so101 --out ../lerobot_so101
+```
+
+Options: `--fps` (must divide the 100 Hz control rate: 100, 50, 25, 20, 10 …), `--outcome`
+(`success` by default; `failure`, `unlabeled`, `any`), `--episodes ID …`, `--repo-id`,
+`--no-environment-state`, `--data-dir`. The output directory must not exist. The dataset is
+written by LeRobot's own `LeRobotDataset.create` / `add_frame` / `save_episode` (format v3.0), so
+it loads with `LeRobotDataset(repo_id, root=DIR)`.
+
+| LeRobot feature | from | names |
+|---|---|---|
+| `observation.state` | `[obs_q, obs_gripper_q]` | `<joint>.pos` |
+| `action` | `[action_q, action_gripper]` (absolute joint setpoints after velocity limiting) | `<joint>.pos`, `<arm>.gripper_opening` |
+| `observation.environment_state` | `[object_pos, object_quat]` flattened (simulator ground truth) | `<object>.x`, …, `<object>.qw`, … |
+| `task` | `task_description`, else the recording's task label | |
+
+One robot per dataset (one feature layout); episodes are added oldest first, and
+`meta/openteleop.json` maps LeRobot episode indices to OpenTeleop episode ids, with units and
+the disclaimer. Every frame is one control tick (or every k-th tick when downsampled); episodes
+whose samples are not uniform in time, or contain non-finite values, are refused.
+
+Units are the simulator's (rad / m, raw gripper joint position in the state, normalised opening in
+the action). LeRobot's real-robot convention for SO-101 is calibrated degrees and gripper 0–100 %,
+with a zero that depends on each arm's calibration; converting to it needs a measured
+calibration and is deliberately not done. No camera images (no offscreen rendering yet).
 
 **These are simulated demonstrations. They have not been validated for training policies that run
 on real robots.**

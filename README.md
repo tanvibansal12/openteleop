@@ -5,7 +5,8 @@ effector in a 3D workspace, and drive a MuJoCo-simulated arm to pick up objects.
 hardware required.
 
 **Status: early prototype (milestones 1–3 and 6 of [docs/ROADMAP.md](docs/ROADMAP.md)).** Simulation
-only. There is **no hardware support yet**; nothing here has been run on a physical robot.
+only. There is **no enabled hardware support**; nothing here has been run on a physical robot (an
+SO-101 adapter skeleton exists and is untested; see below).
 
 What works today (all verified by tests and/or in the browser):
 
@@ -19,16 +20,24 @@ What works today (all verified by tests and/or in the browser):
 * Webcam hand tracking (MediaPipe, runs locally in the tab): clutched relative control, pinch to
   grip, safe hold on tracking loss. **Not yet tested with a real hand**; see
   [docs/HANDTRACKING.md](docs/HANDTRACKING.md).
+* Gamepad (browser Gamepad API): hold LT to move, sticks drive the end effector, A grips, B stops.
+  Tested with a synthetic pad in the browser; **not yet with a physical controller**.
 * Physics: grasp, lift and carry cubes (automated test on both robots).
 * Safety layer: arming, stop, joint/workspace/velocity limits, stale-command rejection, watchdog.
 * Recording at 100 Hz (actions, joint/EE/object state, contact forces, events, outcome labels),
   kinematic state replay, bit-exact physics command replay with measured divergence, JSON/NPZ
-  export. See [docs/EPISODES.md](docs/EPISODES.md).
+  export, and export to a LeRobot (v3.0) dataset in simulator units. See
+  [docs/EPISODES.md](docs/EPISODES.md).
 * Pick-and-place (single arm) and handover (bimanual) tasks with a deterministic, simulator-evaluated success
   check; every attempt is recorded and labelled automatically. See [docs/TASKS.md](docs/TASKS.md).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) and
-[packages/protocol/PROTOCOL.md](packages/protocol/PROTOCOL.md).
+Not working yet: hardware. `backend/openteleop/adapters/so101_lerobot.py` is an SO-101 adapter
+skeleton over LeRobot that has **never been run on a real arm** (placeholder calibration, disabled
+behind two explicit switches, not reachable from the UI).
+
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+[packages/protocol/PROTOCOL.md](packages/protocol/PROTOCOL.md) and
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Requirements
 
@@ -49,7 +58,7 @@ Open http://127.0.0.1:5173.
    gripper are the *actual* end-effector frame from simulation. Red sphere = unreachable.
 3. `G` toggles the gripper; `W/S A/D Q/E` jog ±x/±y/±z by 5 mm; `Space` = STOP; `R` toggles
    rotate mode on pose-IK gizmos (Panda, ALOHA). On ALOHA, `1`/`2` (or the left/right tabs, or
-   clicking a gripper) select the arm that keys, panels and the webcam drive.
+   clicking a gripper) select the arm that keys, panels, the webcam and the gamepad drive.
 4. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
 5. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an
    episode to plot it and draw its end-effector path; **▶ state** / **▶ cmd** replay it;
@@ -58,18 +67,30 @@ Open http://127.0.0.1:5173.
    go. The checklist turns green and the attempt is saved as success (or failure on timeout/abort).
 7. Control mode **Webcam hand tracking** → Start camera → Calibrate (open hand, still) → tick
    Control active → Arm. Open hand moves, fist clutches, pinch grips.
+8. Control mode **Gamepad** (press a button so the browser exposes the pad) → Arm. Hold **LT**
+   and use the left stick (horizontal, relative to the view) and right stick (up/down); **A**
+   gripper, **B** STOP, **LB/RB** switch arm. Releasing LT holds the robot.
+
+Export recorded successes as a LeRobot dataset (optional extra, pulls in PyTorch):
+
+```bash
+backend/.venv/bin/pip install -e "backend[lerobot]"
+cd backend && .venv/bin/python -m openteleop.recording.lerobot_export --robot so101 --out ../lerobot_so101
+```
 
 ## Verify
 
 ```bash
-./scripts/check.sh     # ruff, mypy --strict, pytest (96), tsc, oxlint, vitest (10), vite build
+./scripts/check.sh     # ruff, mypy --strict, pytest (108), tsc, oxlint, vitest (18), vite build
 ```
 
 Key tests: `backend/tests/test_ik.py` (FK∘IK round trip, unreachable reporting),
 `test_runtime.py` (limits, arming, determinism, physics tracking), `test_server.py` (WebSocket,
 stale commands, disconnect → disarm), `test_pick.py` (grasp/lift/carry through the teleop API), `test_recording.py` (episode
 consistency, bit-exact command replay, state restore, store safety), `test_tasks.py` (success
-detection and its negatives).
+detection and its negatives), `test_lerobot_export.py` (mapping, and a round trip through LeRobot
+when installed), `test_so101_hardware.py` (hardware skeleton against a fake follower),
+`apps/web/src/controls/gamepad.test.ts`. CI runs `check.sh` on Python 3.11 and 3.13.
 
 ## License
 
