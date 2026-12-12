@@ -1,5 +1,6 @@
 // Local task runner. Success is decided by the backend from simulator state; this panel
 // only displays the live checks and the verdict.
+import { useState } from 'react'
 import { useTeleop } from '../stores/teleop'
 
 const CHECK_LABELS: Record<string, string> = {
@@ -7,7 +8,13 @@ const CHECK_LABELS: Record<string, string> = {
   resting: 'Resting on the surface',
   released: 'Released by the gripper',
   all_arms: 'Touched by every arm (handover)',
+  in_container: 'Cube centre inside the box, below the rim',
+  aligned: 'Blue centred over red',
+  on_top: 'Blue resting on red (one cube up)',
 }
+
+/** Seed for a random start, from the browser's CSPRNG; recorded with the episode. */
+const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0] & 0x7fffffff
 
 const REASONS: Record<string, string> = {
   task_success: 'goal held for the required dwell time',
@@ -24,6 +31,7 @@ export function TaskPanel() {
   const task = useTeleop((s) => s.state?.task ?? null)
   const busy = useTeleop((s) => s.state?.recording != null || s.state?.playback != null)
   const send = useTeleop((s) => s.send)
+  const [random, setRandom] = useState(true)
   const available = tasks.filter((t) => robotId && t.robots.includes(robotId))
 
   if (task) {
@@ -53,6 +61,7 @@ export function TaskPanel() {
         <div className="kv"><span>hold</span><span className="mono">{task.dwell.toFixed(1)} / {task.dwell_required.toFixed(1)} s</span></div>
         <div className="meter"><div style={{ width: `${Math.min(100, (100 * task.dwell) / task.dwell_required)}%` }} /></div>
         <div className="kv"><span>time</span><span className="mono">{task.elapsed.toFixed(1)} / {task.time_limit.toFixed(0)} s</span></div>
+        <div className="kv"><span>start layout</span><span className="mono">{task.seed === null ? 'default' : `seed ${task.seed}`}</span></div>
         {task.episode_id && <div className="hint mono">episode {task.episode_id}{running ? ' (recording)' : ''}</div>}
       </section>
     )
@@ -61,6 +70,11 @@ export function TaskPanel() {
     <section className="panel">
       <header>Tasks</header>
       {available.length === 0 && <div className="hint">No tasks for this robot.</div>}
+      {available.length > 0 && (
+        <label className="check" title="Random cube positions and yaw from a seed recorded with the episode">
+          <input type="checkbox" checked={random} onChange={(e) => setRandom(e.target.checked)} /> Random start (seeded)
+        </label>
+      )}
       {available.map((t) => (
         <div key={t.id} className="task-item">
           <div className="task-title">{t.title}</div>
@@ -70,7 +84,7 @@ export function TaskPanel() {
             style={{ marginTop: 6, width: '100%' }}
             disabled={busy}
             title={busy ? 'Stop recording / replay first' : undefined}
-            onClick={() => send({ type: 'task_start', task_id: t.id })}
+            onClick={() => send({ type: 'task_start', task_id: t.id, seed: random ? newSeed() : null })}
           >
             Start task
           </button>

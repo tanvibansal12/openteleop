@@ -53,6 +53,7 @@ export function LeftSidebar() {
         <select value={caps?.scene ?? 'cubes'} onChange={(e) => caps && select(caps.robot_id, e.target.value)}>
           <option value="cubes">Cubes on ground plane</option>
           <option value="pick_place">Cubes + target zone</option>
+          <option value="container">Cubes + open box</option>
           <option value="empty">Empty</option>
         </select>
         <label className="check"><input type="checkbox" checked={showCollision} onChange={(e) => set({ showCollision: e.target.checked })} /> Collision geometry</label>

@@ -44,6 +44,47 @@ Tested: a scripted relay handover through the teleop API succeeds; a cube moved 
 without both arms touching it does not (`backend/tests/test_bimanual.py`). In the browser the
 handover task succeeded in 39.3 s and its episode replayed through the physics with zero divergence.
 
+## `place_in_box`: put the red cube in the box (single arm)
+
+Scene `container`: the cubes plus an open-topped box at the robot's place zone (four static,
+colliding walls 4 mm thick and 1.2 cube widths high; inner half-width = the zone's half-width; the
+work surface is the box floor). Checks: `in_container` (cube centre inside the inner square and
+below the rim, so a cube balanced on a wall does not count), `resting`, `released`.
+
+## `stack_blue_on_red`: stack the blue cube on the red cube (single arm)
+
+Scene `cubes`. Checks:
+
+| check | definition |
+|---|---|
+| `aligned` | x-y distance between the cube centres ≤ 0.5 × half-size (6.25 mm SO-101, 12.5 mm Panda) |
+| `on_top` | height difference within 3 mm of one cube width (blue is resting on red, not on the table) |
+| `resting` | red on the surface, both cubes slower than 0.02 m/s |
+| `released` | no robot contact with either cube |
+
+`aligned` is a neatness criterion, deliberately stricter than "supported" (which only needs the
+offset to be below one half-size). In testing, a scripted SO-101 stack that ended 8.3 mm off-centre
+was stable but correctly rejected. The threshold was not loosened to make that attempt pass.
+
+## Seeded starts
+
+`task_start` takes an optional `seed`. With a seed, the cubes are placed uniformly in the robot's
+object region, at least 2.2 cube widths apart (room for the gripper), with yaw uniform in ±0.4 rad.
+They rest on the surface (checked to settle without moving more than 2 mm), and the layout is
+deterministic per seed. A layout that dead-ends is resampled from the same random stream, which was
+needed for ALOHA's narrow 60 × 200 mm region; 1000/1000 seeds give valid layouts on every robot.
+Without a seed, the scene's fixed default layout is used, as before. The seed is recorded as the
+episode's `scene_seed` and shown in the task panel. Command replay stays exact because it restores
+the saved initial state (tested). The UI's "Random start (seeded)" option draws the seed from the
+browser's CSPRNG.
+
+Tested (`backend/tests/test_task_variety.py`):
+- Scripted operator successes: SO-101 box (seed 1) and stack (default layout); Panda box (seed 2)
+  and stack (seed 3, with a yaw-matched grasp of a rotated cube).
+- Exact-fixture negatives: an off-centre stack, a cube beside the other, a cube on a wall top,
+  a cube outside the box.
+- Solid walls, layout validity and determinism, task availability, seeds over the API.
+
 ## Lifecycle
 
 1. **Start task** reloads the task scene (deterministic initial state) and starts a recording

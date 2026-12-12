@@ -117,7 +117,11 @@ See [EPISODES.md](EPISODES.md).
   ([TASKS.md](TASKS.md)). Attempts are auto-recorded and auto-labelled; manual labels are refused
   while a task runs. *`test_tasks.py` (success on both robots, held-in-zone and released-outside
   negatives, timeout/abort/reset/switch failures, determinism); verified in the browser.*
-- ☐ More task types (stacking, container placement), randomised initial states with recorded seeds.
+- ✅ More task types: `place_in_box` (container) and `stack_blue_on_red`, plus seeded random starts
+  recorded as `scene_seed` ([TASKS.md](TASKS.md)). *`test_task_variety.py`: scripted successes on
+  SO-101 and Panda, exact-fixture negatives, 1000/1000 valid seeded layouts per robot, exact command
+  replay of a seeded episode; browser: random-start box task.* Not yet: tasks across arms on ALOHA
+  other than the handover, or cluttered and occluded scenes.
 
 ## M7 — Release
 
