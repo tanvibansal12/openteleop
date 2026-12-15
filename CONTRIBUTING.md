@@ -42,8 +42,12 @@ backend/.venv/bin/pip install -e "backend[hardware]"   # SO-101 adapter skeleton
   device-specific logic in a pure module with unit tests (`handTeleop.ts`, `gamepad.ts`).
 * **Safety layers are not optional.** Do not bypass arming, limits, stale-command rejection or the
   watchdog, even "temporarily".
-* **Protocol changes** update `api/protocol.py`, `networking/protocol.ts` and
-  `packages/protocol/PROTOCOL.md` together and bump the version if a client could break.
+* **Protocol changes**: edit the Python models (`api/protocol.py` for client → server,
+  `api/messages.py` for server → client), run `backend/.venv/bin/python -m openteleop.api.codegen`
+  to regenerate `apps/web/src/networking/protocol.gen.ts` (never edit it by hand; CI fails if it
+  is stale), update `packages/protocol/PROTOCOL.md`, and bump the version if a client could
+  break. The test suite validates every message the server sends against `api/messages.py`, so
+  a field added to a server dict without the model (or the reverse) fails the tests.
 
 ## Claims need evidence
 

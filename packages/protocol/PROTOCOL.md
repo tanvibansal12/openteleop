@@ -1,5 +1,11 @@
 # OpenTeleop WebSocket protocol — v0.7
 
+**Source of truth:** the pydantic models in `backend/openteleop/api/protocol.py` (client → server,
+validated on receipt) and `backend/openteleop/api/messages.py` (server → client, validated against
+every message the server sends during the test suite). The frontend's TypeScript types are
+generated from both (`apps/web/src/networking/protocol.gen.ts`). This document explains the
+semantics; where it and the models disagree on a field, the models are right.
+
 v0.7 (additive): `trajectory_run` / `trajectory_cancel`, the `trajectory_accepted` reply and
 `state.trajectory`; error codes `trajectory_invalid`, `trajectory_unreachable`,
 `trajectory_collision`, `trajectory_stale`, `no_trajectory`.
