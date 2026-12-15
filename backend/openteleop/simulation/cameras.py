@@ -9,6 +9,12 @@ only, and images are rendered on demand (UI previews, dataset export) at any cam
 Measured on Apple Silicon: 6-9 ms per 320x240 frame. That is close to the 10 ms control period,
 so rendering never runs in the control loop. GL contexts are thread-bound, so each
 `CameraRenderer` owns one worker thread that creates, uses and closes its contexts.
+
+One GL context per (camera, size), never shared between cameras: on Linux EGL (Mesa, the CI
+runners) a frame was measured to depend on which camera the context drew before. The same qpos
+rendered after `front` differed from a fresh render in 2 pixels (by up to 91 levels), shadows on
+or off, while fresh renders were bit-identical and a camera's own earlier frames had no effect.
+Per-camera contexts make an image a function of the configuration alone again.
 Headless Linux needs MUJOCO_GL=egl (or osmesa).
 """
 
@@ -56,7 +62,7 @@ class CameraRenderer:
         self.model = model
         self.cameras = camera_names(model)
         self._pool = cf.ThreadPoolExecutor(max_workers=1, thread_name_prefix="mj-render")
-        self._renderers: dict[tuple[int, int], mujoco.Renderer] = {}  # worker-thread only
+        self._renderers: dict[tuple[str, int, int], mujoco.Renderer] = {}  # worker-thread only
         self._data: mujoco.MjData | None = None  # worker-thread only
         self._closed = False
         self._lock = threading.Lock()
@@ -72,9 +78,10 @@ class CameraRenderer:
         # The offscreen framebuffer must be at least as large as the requested image.
         m.vis.global_.offwidth = max(int(m.vis.global_.offwidth), width)
         m.vis.global_.offheight = max(int(m.vis.global_.offheight), height)
-        r = self._renderers.get((width, height))
+        key = (camera, width, height)  # per camera: see the module docstring
+        r = self._renderers.get(key)
         if r is None:
-            r = self._renderers[(width, height)] = mujoco.Renderer(m, height, width)
+            r = self._renderers[key] = mujoco.Renderer(m, height, width)
         if self._data is None:
             self._data = mujoco.MjData(m)
         d = self._data

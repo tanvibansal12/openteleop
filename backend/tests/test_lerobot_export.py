@@ -92,6 +92,23 @@ def test_selection_filters_robot_and_outcome(tmp_path: Path, so101_episode: Epis
         select_episodes(store, "so101", "any", ["20000101T000000_abcdef"])
 
 
+def test_camera_image_does_not_depend_on_previously_rendered_camera(so101_episode: Episode) -> None:
+    """Regression: on Linux EGL a shared GL context made wrist_cam at this exact frame differ by
+    2 px after rendering `front` (measured on the CI runner). An image must be a function of the
+    configuration only, or exported frames are not reproducible renders of the recorded state."""
+    robot = get_robot("so101")
+    w, h = robot.camera_resolution
+    qs = so101_episode.arrays["qpos"][::2]
+    q = qs[len(qs) // 2]
+    model = build_scene(robot, so101_episode.meta["scene"]).model
+    with CameraRenderer(model) as fresh:
+        alone = {cam: fresh.render(q, cam, w, h)[0] for cam in reversed(robot.cameras)}
+    with CameraRenderer(model) as r:
+        for _ in range(2):  # interleave cameras on one renderer, as the export and UI do
+            for cam in robot.cameras:
+                assert np.array_equal(r.render(q, cam, w, h)[0], alone[cam]), cam
+
+
 def test_written_dataset_loads_in_lerobot(tmp_path: Path, so101_episode: Episode) -> None:
     """Round trip through LeRobot itself (skipped unless the optional `lerobot` extra is installed;
     CI's lerobot job sets OPENTELEOP_REQUIRE_LEROBOT=1 so a missing install fails instead)."""
