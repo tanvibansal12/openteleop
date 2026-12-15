@@ -5,6 +5,9 @@ Mapping (one LeRobot frame per `stride` control ticks):
   observation.state              [obs_q (arm joints, all arms), obs_gripper_q (raw gripper joints)]
   action                         [action_q (joint setpoints after velocity limiting), action_gripper]
   observation.environment_state  [object_pos (n_obj, 3), object_quat (n_obj, 4)] flattened (sim only)
+  openteleop.autonomous          (1,) int64: 1 where the planner (waypoint trajectory), not a person,
+                                 was commanding; episodes with any such frame are excluded unless
+                                 `autonomous="include"` / `"only"` (default: human demonstrations only)
   observation.images.<camera>    (H, W, 3) uint8 RGB, rendered from the recorded qpos of that frame
                                  (pixel-identical to a live render at that tick; see
                                  openteleop.simulation.cameras). Default: the robot's cameras.
@@ -33,12 +36,13 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
-from openteleop.recording.episode import Episode, EpisodeStore
+from openteleop.recording.episode import AUTONOMOUS_SOURCES, Episode, EpisodeStore
 from openteleop.robots.registry import get_robot
 from openteleop.simulation.cameras import CameraRenderer
 from openteleop.simulation.scene import build_scene
 
 OutcomeFilter = Literal["success", "failure", "unlabeled", "any"]
+AutonomousFilter = Literal["exclude", "include", "only"]
 
 DISCLAIMER = (
     "Simulated OpenTeleop demonstrations in simulator units (rad, m, normalised gripper), with "
@@ -51,7 +55,7 @@ IMAGE_CHUNK = 128  # frames rendered per batch: bounds memory for long episodes
 @dataclass
 class Frames:
     features: dict[str, dict[str, Any]]  # LeRobot feature spec (no default features)
-    columns: dict[str, NDArray[np.float32]]  # feature -> (n_frames, dim)
+    columns: dict[str, NDArray[Any]]  # feature -> (n_frames, dim): float32, or int64 flags
     task: str
     fps: int
 
@@ -98,7 +102,10 @@ def episode_frames(ep: Episode, fps: int, environment_state: bool = True) -> Fra
         "observation.state": {"dtype": "float32", "shape": (len(state_names),), "names": state_names},
         "action": {"dtype": "float32", "shape": (len(action_names),), "names": action_names},
     }
-    columns = {"observation.state": state.astype(np.float32), "action": action.astype(np.float32)}
+    columns: dict[str, NDArray[Any]] = {
+        "observation.state": state.astype(np.float32),
+        "action": action.astype(np.float32),
+    }
     if environment_state and objects:
         n = len(objects)
         env = np.hstack([a["object_pos"].reshape(-1, 3 * n), a["object_quat"].reshape(-1, 4 * n)])[idx]
@@ -109,6 +116,8 @@ def episode_frames(ep: Episode, fps: int, environment_state: bool = True) -> Fra
     for k, v in columns.items():
         if not np.all(np.isfinite(v)):
             raise ValueError(f"episode {ep.id}: non-finite values in {k}")
+    features["openteleop.autonomous"] = {"dtype": "int64", "shape": (1,), "names": ["autonomous"]}
+    columns["openteleop.autonomous"] = ep.autonomous_mask()[idx].astype(np.int64).reshape(-1, 1)
     return Frames(features, columns, task_text(m), fps)
 
 
@@ -124,8 +133,16 @@ def image_features(cameras: list[str], size: tuple[int, int], video: bool) -> di
     }
 
 
-def select_episodes(store: EpisodeStore, robot_id: str, outcome: OutcomeFilter, ids: list[str] | None) -> list[str]:
-    """Episode ids for one robot (a LeRobot dataset has one feature layout), oldest first."""
+def select_episodes(
+    store: EpisodeStore,
+    robot_id: str,
+    outcome: OutcomeFilter,
+    ids: list[str] | None,
+    autonomous: AutonomousFilter = "exclude",
+) -> list[str]:
+    """Episode ids for one robot (a LeRobot dataset has one feature layout), oldest first.
+    autonomous: "exclude" = only episodes no planner ever commanded (human demonstrations),
+    "include" = any, "only" = episodes with planner-commanded frames."""
     rows = store.list()
     if ids:
         known = {r["id"]: r for r in rows}
@@ -133,10 +150,16 @@ def select_episodes(store: EpisodeStore, robot_id: str, outcome: OutcomeFilter, 
         if missing:
             raise KeyError(f"unknown episodes: {missing}")
         rows = [known[i] for i in ids]
-    out = [r for r in rows if r["robot_id"] == robot_id and (outcome == "any" or r["outcome"] == outcome)]
+
+    def auto_ok(r: dict[str, Any]) -> bool:
+        return autonomous == "include" or bool(r["autonomous"]) == (autonomous == "only")
+
+    out = [
+        r for r in rows if r["robot_id"] == robot_id and (outcome == "any" or r["outcome"] == outcome) and auto_ok(r)
+    ]
     if ids and len(out) != len(ids):
         bad = sorted(set(ids) - {r["id"] for r in out})
-        raise ValueError(f"episodes not matching robot={robot_id} outcome={outcome}: {bad}")
+        raise ValueError(f"episodes not matching robot={robot_id} outcome={outcome} autonomous={autonomous}: {bad}")
     return sorted(r["id"] for r in out)
 
 
@@ -148,6 +171,7 @@ def export_lerobot(
     repo_id: str | None = None,
     fps: int = 100,
     outcome: OutcomeFilter = "success",
+    autonomous: AutonomousFilter = "exclude",
     episode_ids: list[str] | None = None,
     environment_state: bool = True,
     cameras: list[str] | None = None,
@@ -165,9 +189,9 @@ def export_lerobot(
         raise RuntimeError('LeRobot export needs the optional dependency: pip install -e "backend[lerobot]"') from e
     if out.exists():
         raise FileExistsError(f"{out} already exists")
-    ids = select_episodes(store, robot_id, outcome, episode_ids)
+    ids = select_episodes(store, robot_id, outcome, episode_ids, autonomous)
     if not ids:
-        raise ValueError(f"no episodes for robot={robot_id} outcome={outcome}")
+        raise ValueError(f"no episodes for robot={robot_id} outcome={outcome} autonomous={autonomous}")
     episodes = [store.load(i) for i in ids]
     frames = [episode_frames(ep, fps, environment_state) for ep in episodes]
     features = frames[0].features
@@ -219,8 +243,18 @@ def export_lerobot(
         "fps": fps,
         "control_rate_hz": round(1.0 / float(episodes[0].meta["control_dt"]), 6),
         "outcome_filter": outcome,
+        "autonomous_filter": autonomous,
+        "autonomous_sources": sorted(AUTONOMOUS_SOURCES),
         "episodes": [
-            {"index": i, "openteleop_id": ep.id, "outcome": ep.meta["outcome"], "frames": len(fr), "task": fr.task}
+            {
+                "index": i,
+                "openteleop_id": ep.id,
+                "outcome": ep.meta["outcome"],
+                "frames": len(fr),
+                "task": fr.task,
+                "input_sources": [s for s in ep.meta.get("input_sources", []) if s != "none"],
+                "autonomous_frames": int(fr.columns["openteleop.autonomous"].sum()),
+            }
             for i, (ep, fr) in enumerate(zip(episodes, frames))
         ],
         "total_frames": sum(len(f) for f in frames),
@@ -251,6 +285,12 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--repo-id", default=None, help="LeRobot repo id (default local/openteleop_<robot>)")
     p.add_argument("--fps", type=int, default=100, help="must divide the 100 Hz control rate (100, 50, 25, 20, 10...)")
     p.add_argument("--outcome", choices=["success", "failure", "unlabeled", "any"], default="success")
+    p.add_argument(
+        "--autonomous",
+        choices=["exclude", "include", "only"],
+        default="exclude",
+        help="episodes the planner (waypoint trajectory) drove: exclude (default, human demos only), include, only",
+    )
     p.add_argument("--episodes", nargs="*", default=None, help="explicit episode ids (default: all matching)")
     p.add_argument("--no-environment-state", action="store_true", help="omit object poses")
     p.add_argument("--cameras", nargs="*", default=None, help="camera names (default: the robot's; none: --cameras)")
@@ -265,6 +305,7 @@ def main(argv: list[str] | None = None) -> int:
         repo_id=args.repo_id,
         fps=args.fps,
         outcome=args.outcome,
+        autonomous=args.autonomous,
         episode_ids=args.episodes,
         environment_state=not args.no_environment_state,
         cameras=args.cameras,

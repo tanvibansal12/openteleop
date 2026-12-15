@@ -27,7 +27,7 @@ index *i*. Recording does not require the robot to be armed; idle and disarmed p
 | `n_contacts` | (T,) | active MuJoCo contacts |
 | `ik_status`, `ik_position_error` | (T, n_arms) | 0 none / 1 converged / 2 unreachable; m (null/NaN before first solve) |
 | `armed` | (T,) | 1 if motion enabled |
-| `input_source` | (T,) | index into `meta.input_sources` (`gizmo`, `ee_drag`, `keyboard`, `jog`, `joint_slider`, …) |
+| `input_source` | (T,) | index into `meta.input_sources` (`gizmo`, `ee_drag`, `keyboard`, `jog`, `joint_slider`, …, `trajectory`): the source of the last command, so the hold after a finished trajectory is still `trajectory` until the operator commands again |
 
 Plus `initial_state`: `mj_getState(mjSTATE_INTEGRATION)` at t = 0 (includes warm-start, ctrl,
 time), which is what makes command replay exact.
@@ -114,7 +114,8 @@ cd backend && .venv/bin/python -m openteleop.recording.lerobot_export --robot so
 ```
 
 Options: `--fps` (must divide the 100 Hz control rate: 100, 50, 25, 20, 10 …), `--outcome`
-(`success` by default; `failure`, `unlabeled`, `any`), `--episodes ID …`, `--repo-id`,
+(`success` by default; `failure`, `unlabeled`, `any`), `--autonomous` (`exclude` by default;
+`include`, `only`: see below), `--episodes ID …`, `--repo-id`,
 `--no-environment-state`, `--data-dir`, `--cameras NAME …` (default: the robot's cameras; `--cameras`
 with no names exports none), `--image-size W H`, `--video`. The output directory must not exist. The dataset is
 written by LeRobot's own `LeRobotDataset.create` / `add_frame` / `save_episode` (format v3.0), so
@@ -125,6 +126,7 @@ it loads with `LeRobotDataset(repo_id, root=DIR)`.
 | `observation.state` | `[obs_q, obs_gripper_q]` | `<joint>.pos` |
 | `action` | `[action_q, action_gripper]` (absolute joint setpoints after velocity limiting) | `<joint>.pos`, `<arm>.gripper_opening` |
 | `observation.environment_state` | `[object_pos, object_quat]` flattened (simulator ground truth) | `<object>.x`, …, `<object>.qw`, … |
+| `openteleop.autonomous` | 1 where the waypoint planner, not a person, was commanding (int64, shape 1) | `autonomous` |
 | `observation.images.<camera>` | rendered from that frame's recorded `qpos` (H, W, 3) uint8 | `height`, `width`, `channels` |
 | `task` | `task_description`, else the recording's task label | |
 
@@ -132,6 +134,16 @@ One robot per dataset (one feature layout); episodes are added oldest first, and
 `meta/openteleop.json` maps LeRobot episode indices to OpenTeleop episode ids, with units and
 the disclaimer. Every frame is one control tick (or every k-th tick when downsampled); episodes
 whose samples are not uniform in time, or contain non-finite values, are refused.
+
+**Planner-driven motion is not a human demonstration.** Waypoint trajectories move the robot along
+exactly timed straight lines; mixed silently into imitation-learning data they would shift the
+action distribution and nobody could filter them out later. So an episode in which the planner
+commanded any sample is flagged `autonomous` (episode list: *planner* tag; API: `autonomous` in
+the summary) and **left out of exports by default**. `--autonomous include` keeps every episode
+and `--autonomous only` exports just those; either way each frame carries
+`openteleop.autonomous`, and `meta/openteleop.json` lists every episode's `input_sources` and
+`autonomous_frames` next to the `autonomous_filter` used. Naming a flagged episode with
+`--episodes` under the default filter is an error, not a silent inclusion.
 
 Units are the simulator's (rad / m, raw gripper joint position in the state, normalised opening in
 the action). LeRobot's real-robot convention for SO-101 is calibrated degrees and gripper 0–100 %,

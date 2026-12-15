@@ -23,7 +23,14 @@ export function EpisodeList() {
               <td>{time(e.created)}</td>
               <td className="ep-robot">{name(e.robot_id)}</td>
               <td className="num">{e.duration_s.toFixed(1)} s</td>
-              <td className="ep-task" title={e.task}>{e.task || <span className="dim">—</span>}</td>
+              <td className="ep-task" title={e.task}>
+                {e.autonomous && (
+                  <span className="tag-auto" title="The waypoint planner, not a person, commanded part of this episode. LeRobot export leaves it out unless --autonomous include / only.">
+                    planner
+                  </span>
+                )}
+                {e.task || <span className="dim">—</span>}
+              </td>
               <td onClick={(ev) => ev.stopPropagation()}>
                 <select className={`outcome ${e.outcome}`} value={e.outcome} onChange={(ev) => setOutcome(e.id, ev.target.value as Outcome)}>
                   <option value="success">success</option>
