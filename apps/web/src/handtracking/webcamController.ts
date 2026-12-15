@@ -244,7 +244,7 @@ export class WebcamController {
       const [r, u, f] = out.offset
       const { right, into } = drive.anchorBasis
       const p: Vec3 = [0, 1, 2].map((i) => drive.anchorPos![i] + r * right[i] + f * into[i] + (i === 2 ? u : 0)) as Vec3
-      s.setTarget(arm, p, target.quat, true)
+      s.moveTarget(arm, p, target.quat, true)
       streamTarget('webcam', arm)
     }
   }

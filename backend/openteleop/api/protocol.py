@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-PROTOCOL_VERSION = "0.5"
+PROTOCOL_VERSION = "0.6"
 
 
 class _Msg(BaseModel):
@@ -69,6 +69,8 @@ class CartesianTarget(_Msg):
     frame: Literal["world"] = "world"
     position: Annotated[list[float], Field(min_length=3, max_length=3)]
     quaternion: Annotated[list[float], Field(min_length=4, max_length=4)] | None = None
+    # Position-only arms: gripper pitch [rad] held by the IK (-pi/2 = straight down); None = hold current.
+    approach_pitch: float | None = Field(default=None, ge=-1.5708, le=1.5708, allow_inf_nan=False)
 
     @field_validator("position", "quaternion")
     @classmethod
@@ -89,6 +91,13 @@ class Reset(_Msg):
 
 class Stop(_Msg):
     type: Literal["stop"]
+
+
+class TakeControl(_Msg):
+    """Become the controlling client. The robot is stopped (disarmed, holding) on handover so
+    the new owner never inherits motion it did not command."""
+
+    type: Literal["take_control"]
 
 
 class RecordStart(_Msg):
@@ -135,6 +144,7 @@ ClientMessage = Annotated[
     | Gripper
     | Reset
     | Stop
+    | TakeControl
     | RecordStart
     | RecordStop
     | PlaybackStart

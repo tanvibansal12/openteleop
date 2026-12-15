@@ -40,6 +40,7 @@ from openteleop.api.protocol import (
     SelectRobot,
     SetArmed,
     Stop,
+    TakeControl,
     TaskAbort,
     TaskStart,
     client_message,
@@ -217,12 +218,31 @@ class Hub:
             c.guard.accept(msg.seq)
             if not isinstance(msg, SelectRobot) and not c.limiter.allow(time.monotonic()):
                 raise CommandRejected("rate_limited", "command rate limit exceeded")
+            if isinstance(msg, TakeControl):
+                if self.owner != c.id:
+                    async with self.lock:
+                        if self.rt.armed or self.rt.playback is not None:
+                            self.rt.stop()
+                    self.owner = c.id
+                    self.rt.last_cmd_seq = -1
+                    self.broadcast({"type": "control_changed", "owner": c.id})
+                return
+            if isinstance(msg, Stop) and self.owner not in (None, c.id):
+                # STOP is honoured from any connected window and does not transfer control.
+                async with self.lock:
+                    self.rt.stop()
+                self.broadcast(
+                    {"type": "error", "code": "stopped_by_observer", "message": f"client {c.id} pressed STOP"}
+                )
+                return
             if self.owner is None:
                 self.owner = c.id
                 # seq is per-connection: acknowledgements must not carry over from a previous owner.
                 self.rt.last_cmd_seq = -1
             if self.owner != c.id:
-                raise CommandRejected("not_owner", f"client {self.owner} has control")
+                raise CommandRejected(
+                    "not_owner", f"another window (client {self.owner}) has control; take control to drive"
+                )
             episode: Episode | None = None
             if isinstance(msg, PlaybackStart):
                 try:
@@ -261,7 +281,9 @@ class Hub:
                     if self.rt.joint_targets(msg.seq, msg.targets, msg.source):
                         c.send({"type": "warning", "code": "joint_limit_clamped", "seq": msg.seq})
                 elif isinstance(msg, CartesianTarget):
-                    self.rt.cartesian_target(msg.seq, msg.position, msg.quaternion, msg.source, msg.arm)
+                    self.rt.cartesian_target(
+                        msg.seq, msg.position, msg.quaternion, msg.source, msg.arm, msg.approach_pitch
+                    )
                 elif isinstance(msg, Gripper):
                     self.rt.gripper(msg.seq, msg.opening, msg.source, msg.arm)
                 elif isinstance(msg, RecordStart):

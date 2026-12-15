@@ -1,4 +1,10 @@
-# OpenTeleop WebSocket protocol — v0.5
+# OpenTeleop WebSocket protocol — v0.6
+
+v0.6 (additive): `take_control` and the `control_changed` event (an explicit, stop-on-handover
+switch of the controlling window); `stop` is honoured from any window and does not transfer
+control (`error` `stopped_by_observer` is broadcast); `cartesian_target.approach_pitch`;
+capabilities `arms[]` add `yaw_pivot`, `approach_axis`, `top_down_pitch`, `ik_locked_joints`;
+zone and container tasks add the `lifted` check and `state.task.max_lift`.
 
 v0.5 (additive): `task_start.seed`, `state.task.seed`; new tasks `place_in_box` and `stack_blue_on_red`.
 
@@ -29,10 +35,11 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 | `select_robot` | `robot_id`, `scene`, `backend?` (`mujoco` \| `hardware`) | reloads; hardware is env-gated and UNTESTED (see `GET /api/backends`); its twin uses the `empty` scene |
 | `set_armed` | `armed` | arming re-initialises goals from measured state |
 | `joint_targets` | `targets: {joint: value}`, `source?` | rad or m; clamped to limits (`warning: joint_limit_clamped`) |
-| `cartesian_target` | `frame: "world"`, `position[3]`, `quaternion[4] \| null`, `source?`, `arm?` | quaternion ignored for position-IK robots |
+| `cartesian_target` | `frame: "world"`, `position[3]`, `quaternion[4] \| null`, `approach_pitch?` (rad, [−π/2, π/2]), `source?`, `arm?` | quaternion ignored for position-IK robots; `approach_pitch` (arms with `approach_axis`): gripper elevation held by the IK in the null space of the position task, −π/2 = straight down, omitted = hold the current pitch |
 | `gripper` | `opening ∈ [0,1]`, `source?`, `arm?` | 0 = closed |
 | `reset` | — | deterministic initial state |
-| `stop` | — | disarm + hold measured configuration (or exit replay) |
+| `stop` | — | disarm + hold measured configuration (or exit replay); accepted from **any** window |
+| `take_control` | — | become the controlling window; if another window had control the robot is stopped (disarmed, holding) first |
 | `record_start` | `task`, `notes`, `control_mode?` | starts an episode |
 | `record_stop` | `outcome: success\|failure\|unlabeled` | ends and saves the episode |
 | `playback_start` | `episode_id`, `mode: state\|command` | loads the episode's robot/scene if needed |
@@ -44,7 +51,8 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 
 Motion commands (`joint_targets`, `cartesian_target`, `gripper`) require the robot to be armed
 and the sender to be the controlling client (first client to send a command; released on
-disconnect).
+disconnect; transferred only by `take_control`). Other windows are view-only: their commands are
+rejected with `not_owner`, except `stop`.
 
 ## Server → client
 
@@ -58,7 +66,8 @@ disconnect).
 | `recording_started` | `episode_id` |
 | `episode_saved` | `episode` (summary) |
 | `warning` | `code`, `seq` |
-| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `hardware_disabled`, `hardware_unsupported`, `hardware_error`, `not_on_hardware`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active`, `collision` |
+| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `hardware_disabled`, `hardware_unsupported`, `hardware_error`, `not_on_hardware`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active`, `collision`, `stopped_by_observer` |
+| `control_changed` | `owner` — the client id that now has control (compare with `welcome.client_id`) |
 
 `last_cmd_seq` is the seq of the last motion command applied by the runtime for the current
 controlling client; the frontend uses it to measure command→state latency.

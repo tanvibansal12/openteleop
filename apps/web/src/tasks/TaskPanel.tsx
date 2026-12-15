@@ -7,6 +7,7 @@ const CHECK_LABELS: Record<string, string> = {
   in_zone: 'Cube centre inside zone',
   resting: 'Resting on the surface',
   released: 'Released by the gripper',
+  lifted: 'Picked up at least one cube width (no pushing)',
   all_arms: 'Touched by every arm (handover)',
   in_container: 'Cube centre inside the box, below the rim',
   aligned: 'Blue centred over red',

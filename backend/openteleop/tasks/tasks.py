@@ -11,11 +11,13 @@ robot switch):
     in_zone     red cube centre (x, y) inside the zone square
     resting     red cube centre height within `rest_tolerance` of its half-size, speed < rest_speed
     released    no contact between the red cube and any robot geom
+    lifted      at some point since the start, the cube's bottom was at least `lift_cube_widths`
+                cube widths off the table (so pushing it in does not count as picking it up)
     all_arms    (handover) every arm has contacted the cube since the task started
 
   container  place_in_box (single arm): red cube inside the open box at the zone
     in_container  cube centre inside the box's inner square and below the rim
-    resting / released  as above
+    resting / released / lifted  as above
 
   stack      stack_blue_on_red (single arm): blue cube resting on top of the red cube
     aligned     |xy(blue) - xy(red)| <= stack_xy_tolerance
@@ -57,6 +59,7 @@ class TaskSpec:
     rest_speed: float = 0.02  # [m/s]
     stack_xy_tolerance_cubes: float = 0.5  # aligned if within this many half-sizes in x-y
     require_all_arms: bool = False
+    lift_cube_widths: float = 1.0  # zone/container: the cube must have been lifted this high at least once
     min_arms: int = 1
     max_arms: int = 1
 
@@ -172,11 +175,14 @@ class TaskMonitor:
         self.episode_id: str | None = None
         self.seed: int | None = rt.scene_seed  # None = the scene's default layout
         self.last_elapsed = 0.0
+        self.max_lift = 0.0  # [m] highest the cube's bottom has been above its resting height
 
     def _check_names(self) -> list[str]:
         g = self.spec.goal
         names = {"zone": ["in_zone"], "container": ["in_container"], "stack": ["aligned", "on_top"]}[g]
         names += ["resting", "released"]
+        if g in ("zone", "container"):
+            names.append("lifted")
         if self.spec.require_all_arms:
             names.append("all_arms")
         return names
@@ -236,6 +242,9 @@ class TaskMonitor:
                 and self.base.speed(d) < s.rest_speed
             )
         checks["released"] = released
+        if s.goal in ("zone", "container"):
+            self.max_lift = max(self.max_lift, float(p[2]) - self.h)
+            checks["lifted"] = self.max_lift >= s.lift_cube_widths * 2.0 * self.h
         if s.require_all_arms:
             checks["all_arms"] = self.arms_contacted >= set(self.arm_geoms)
         self.checks = checks
@@ -260,4 +269,5 @@ class TaskMonitor:
             "episode_id": self.episode_id,
             "arms_contacted": sorted(self.arms_contacted),
             "seed": self.seed,
+            "max_lift": self.max_lift,
         }

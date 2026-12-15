@@ -75,6 +75,15 @@ class ArmSpec:
     root_body: str  # subtree root: used to attribute contacts to this arm
     gripper: GripperSpec | None = None
     gripper_home: float = 1.0  # normalised opening
+    # Position-only arms: tool-frame axis (column of the EE site frame) pointing along the
+    # gripper; IK holds its pitch in the null space of the position task (see IkSolver).
+    approach_axis: int | None = None
+    # "Top-down" preset for the approach pitch [rad]: the steepest pitch the arm can hold across
+    # most of its tabletop workspace (measured for the SO-101: -80 deg held within 1 deg at 138/164
+    # reachable sample points; -90 deg at only 10/163).
+    top_down_pitch: float | None = None
+    # Joints Cartesian IK never moves (kept at their current value; set them in joint control).
+    ik_locked_joints: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -162,6 +171,11 @@ SO101 = RobotSpec(
             ee_site="gripperframe",
             # 5 DoF cannot track an arbitrary 6-DoF pose: drag controls position only.
             ik_mode="position",
+            approach_axis=0,  # gripperframe x points from the wrist to the jaw tips (measured: 0.99)
+            top_down_pitch=-1.3963,  # -80 deg
+            # The gripper point is only 12 mm off the roll axis, so roll is a weak position joint: the
+            # solver spun it 60-160 deg for a few mm near limits. Roll is the operator's (joint control).
+            ik_locked_joints=("wrist_roll",),
             root_body="base",
             gripper=GripperSpec(actuator="gripper", ctrl_closed=-0.17, ctrl_open=1.4, joints=("gripper",)),
             gripper_home=0.0,

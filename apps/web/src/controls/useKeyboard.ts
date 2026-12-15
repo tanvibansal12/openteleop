@@ -1,7 +1,7 @@
 // Keyboard teleop: drives the same target/IK pipeline as the gizmo.
 import { useEffect } from 'react'
 import { useTeleop } from '../stores/teleop'
-import { jog } from './targetActions'
+import { jog, setPitch, stepLockedJoint } from './targetActions'
 
 const STEP_M = 0.005
 const KEYMAP: Record<string, [number, number]> = { w: [0, 1], s: [0, -1], a: [1, 1], d: [1, -1], e: [2, 1], q: [2, -1] }
@@ -27,6 +27,13 @@ export function useKeyboard(): void {
       if (k in KEYMAP) {
         const [axis, sign] = KEYMAP[k]
         jog(axis, sign * STEP_M, 'keyboard')
+      } else if (k === 'z' || k === 'x') {
+        setPitch(((k === 'z' ? -5 : 5) * Math.PI) / 180, true, 'keyboard') // pitch down / up
+      } else if (k === 'c' || k === 'v') {
+        stepLockedJoint(((k === 'c' ? -5 : 5) * Math.PI) / 180, 'keyboard') // wrist roll
+      } else if (k === 't' && !e.repeat) {
+        const top = s.caps?.arms.find((a) => a.id === s.selectedArm)?.top_down_pitch
+        if (top !== null && top !== undefined) setPitch(top, false, 'keyboard')
       } else if (k === 'g' && !e.repeat) {
         const i = Math.max(0, arms.findIndex((a) => a.id === s.selectedArm))
         s.send({ type: 'gripper', opening: (s.state.gripper.goal[i] ?? 0) > 0.5 ? 0 : 1, source: 'keyboard', arm: arms[i]?.id })

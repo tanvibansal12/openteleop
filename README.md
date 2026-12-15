@@ -58,11 +58,15 @@ Node.js ≥ 20; git. On macOS: `brew install python@3.12 node@22`.
 
 Open http://127.0.0.1:5173.
 
-1. Click **Arm** (top right). Motion commands are rejected while disarmed.
+1. Click **Arm** (top right). Motion commands are rejected while disarmed. Only one browser
+   window drives the robot; others show "view only" and a **Take control** button (which stops
+   the robot before handing over). STOP works from any window.
 2. Drag the gripper (or the gizmo arrows). The white sphere is your target; the axes at the
    gripper are the *actual* end-effector frame from simulation. Red sphere = unreachable.
 3. `G` toggles the gripper; `W/S A/D Q/E` jog ±x/±y/±z by 5 mm; `Space` = STOP; `R` toggles
-   rotate mode on pose-IK gizmos (Panda, ALOHA). On ALOHA, `1`/`2` (or the left/right tabs, or
+   rotate mode on pose-IK gizmos (Panda, ALOHA). SO-101 (5-DoF): the IK holds the gripper pitch;
+   `Z/X` tilt it, `T` = top-down (use it before grasping), `C/V` roll the wrist to line the jaws
+   up with a cube (dragging never spins the wrist). On ALOHA, `1`/`2` (or the left/right tabs, or
    clicking a gripper) select the arm that keys, panels, the webcam and the gamepad drive.
 4. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
 5. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an

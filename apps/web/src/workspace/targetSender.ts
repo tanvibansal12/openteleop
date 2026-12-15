@@ -19,6 +19,7 @@ function sendNow(arm: string): void {
     frame: 'world',
     position: target.pos,
     quaternion: armCaps.ik_mode === 'pose' ? target.quat : null,
+    ...(armCaps.approach_axis !== null && target.pitch !== undefined ? { approach_pitch: target.pitch } : {}),
     source: source[arm],
     arm,
   })

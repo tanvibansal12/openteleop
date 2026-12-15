@@ -1,10 +1,13 @@
 import { create } from 'zustand'
 import type { ConnStatus } from '../networking/connection'
+import { followYaw } from '../controls/yawFollow'
 import type { Capabilities, ClientCommand, EpisodeSummary, RobotSummary, StateMsg, TaskSummary, Trajectory, Vec3, QuatWXYZ } from '../networking/protocol'
 
 export interface Target {
   pos: Vec3
   quat: QuatWXYZ
+  /** Position-only arms with an approach axis: commanded gripper pitch [rad], held by the IK. */
+  pitch?: number
 }
 
 export type ControlMode = 'direct' | 'joint' | 'cartesian' | 'webcam' | 'gamepad'
@@ -24,6 +27,8 @@ interface TeleopState {
   cmdLatencyMs: number | null
   robots: RobotSummary[]
   caps: Capabilities | null
+  /** This window's connection id (from welcome); compared with state.owner. */
+  clientId: number | null
   state: StateMsg | null
   mode: ControlMode
   showCollision: boolean
@@ -46,6 +51,9 @@ interface TeleopState {
   addRtt: (ms: number) => void
   addCmdLatency: (ms: number) => void
   setTarget: (arm: string, pos: Vec3, quat: QuatWXYZ, programmatic: boolean) => void
+  /** Translate an operator target: like setTarget, but the orientation turns with the arm's
+   *  azimuth (followYaw). Returns the orientation actually set. */
+  moveTarget: (arm: string, pos: Vec3, quat: QuatWXYZ, programmatic: boolean) => QuatWXYZ
 }
 
 export const useTeleop = create<TeleopState>((set, get) => ({
@@ -54,6 +62,7 @@ export const useTeleop = create<TeleopState>((set, get) => ({
   cmdLatencyMs: null,
   robots: [],
   caps: null,
+  clientId: null,
   state: null,
   mode: 'direct',
   showCollision: false,
@@ -83,10 +92,24 @@ export const useTeleop = create<TeleopState>((set, get) => ({
   addCmdLatency: (ms) => set({ cmdLatencyMs: ewma(get().cmdLatencyMs, ms) }),
   setTarget: (arm, pos, quat, programmatic) =>
     set({
-      targets: { ...get().targets, [arm]: { pos, quat } },
+      targets: { ...get().targets, [arm]: { ...get().targets[arm], pos, quat } },
       targetVersion: programmatic ? get().targetVersion + 1 : get().targetVersion,
     }),
+  moveTarget: (arm, pos, quat, programmatic) => {
+    const s = get()
+    const prev = s.targets[arm]
+    const pivot = s.caps?.arms.find((a) => a.id === arm)?.yaw_pivot ?? null
+    const q = prev ? followYaw(pivot, prev.pos, pos, quat) : quat
+    s.setTarget(arm, pos, q, programmatic)
+    return q
+  },
 }))
 
 // Dev-only handle for debugging and browser-driven verification.
 if (import.meta.env.DEV) (window as unknown as { __teleop: typeof useTeleop }).__teleop = useTeleop
+
+/** True unless another window holds control (owner null = first command claims it). */
+export function hasControl(s: { state: StateMsg | null; clientId: number | null }): boolean {
+  const owner = s.state?.owner ?? null
+  return owner === null || owner === s.clientId
+}

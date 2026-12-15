@@ -3,7 +3,7 @@ import dataclasses
 import mujoco
 import numpy as np
 import pytest
-from test_pick import _hold, _move
+from test_pick import _align_roll, _hold, _move
 
 from openteleop.runtime.runtime import Runtime
 from openteleop.safety.limits import CommandRejected
@@ -30,17 +30,19 @@ def _grasp_and_carry(rt: Runtime, seq: list[int], quat: list[float] | None, dest
     """Pick cube_0 and lower it to resting height at dest_xy, still gripped. Returns the place pose."""
     c0 = _cube(rt)
     up = np.array([0.0, 0.0, 0.08])
+    pitch = rt.robot.arms[0].top_down_pitch  # operator's "Top-down" preset (position-only arms)
     rt.gripper(1, 1.0)
     p = rt.adapter.get_state().ee_pos[0]
-    _move(rt, seq, p, c0 + up, quat, 1.5)
-    _move(rt, seq, c0 + up, c0, quat, 1.0)
+    _move(rt, seq, p, c0 + up, quat, 1.5, pitch)
+    _align_roll(rt, seq, "cube_0")
+    _move(rt, seq, c0 + up, c0, quat, 1.0, pitch)
     seq[0] += 1
     rt.gripper(seq[0], 0.0)
     _hold(rt, 0.8)
     place = np.array([dest_xy[0], dest_xy[1], c0[2] + 0.002])
-    _move(rt, seq, c0, c0 + up, quat, 1.0)
-    _move(rt, seq, c0 + up, place + up, quat, 2.0)
-    _move(rt, seq, place + up, place, quat, 1.0)
+    _move(rt, seq, c0, c0 + up, quat, 1.0, pitch)
+    _move(rt, seq, c0 + up, place + up, quat, 2.0, pitch)
+    _move(rt, seq, place + up, place, quat, 1.0, pitch)
     _hold(rt, 0.3)
     return place
 
@@ -130,3 +132,23 @@ def test_task_start_is_deterministic_and_validated() -> None:
     rt.abort_task()
     with pytest.raises(CommandRejected):
         rt.start_task("no_such_task")
+
+
+@pytest.mark.parametrize("task_id", ["pick_place_red", "place_in_box"])
+def test_pushed_into_goal_without_lifting_is_not_success(task_id: str) -> None:
+    """Regression: the cube was shoved into the zone with a closed gripper and never lifted
+    (observed: 6.4 mm max lift on the SO-101). Every other check holds, but it is not a pick."""
+    rt = Runtime("so101", "cubes")
+    rt.start_task(task_id)
+    m, d = rt.adapter.model, rt.adapter.data
+    adr = m.jnt_qposadr[m.body_jntadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "cube_0")]]
+    (zx, zy), _ = rt.robot.place_zone  # type: ignore[misc]
+    h = rt.robot.cube_half_size
+    d.qpos[adr : adr + 3] = [zx, zy, h + 0.006]  # slid in, bumped 6 mm: below the one-cube-width lift
+    mujoco.mj_forward(m, d)
+    _hold(rt, 1.5)
+    assert rt.task is not None and rt.task.status == "running"
+    c = rt.task.checks
+    assert c["resting"] and c["released"] and not c["lifted"]
+    assert c.get("in_zone", c.get("in_container"))
+    assert 0.005 < rt.task.max_lift < 2 * h
