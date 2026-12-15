@@ -62,6 +62,7 @@ export function useBackend(): void {
             break
           case 'error':
             s.pushLog('error', `${m.code}: ${m.message}`)
+            if (m.code.startsWith('trajectory_') || m.code === 'no_trajectory') s.set({ trajError: m.message })
             if (m.code === 'watchdog') needTargetInit = true
             break
           case 'recording_started':
@@ -70,6 +71,10 @@ export function useBackend(): void {
           case 'episode_saved':
             s.pushLog('info', `saved ${m.episode.id} (${m.episode.duration_s.toFixed(1)} s, ${m.episode.outcome})`)
             refreshEpisodes()
+            break
+          case 'trajectory_accepted':
+            s.set({ trajError: null })
+            s.pushLog('info', `trajectory checked and started (${m.duration.toFixed(1)} s)`)
             break
           case 'warning':
             s.pushLog('warn', m.code)

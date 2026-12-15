@@ -68,15 +68,19 @@ Open http://127.0.0.1:5173.
    `Z/X` tilt it, `T` = top-down (use it before grasping), `C/V` roll the wrist to line the jaws
    up with a cube (dragging never spins the wrist). On ALOHA, `1`/`2` (or the left/right tabs, or
    clicking a gripper) select the arm that keys, panels, the webcam and the gamepad drive.
-4. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
-5. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an
+4. **Waypoint trajectory** mode: the target becomes a cursor that does not move the robot. Place
+   it (drag, gizmo, keys), press `P` to drop a waypoint, set *open*/*close* per waypoint, pick a
+   speed and **Run**. The whole path is checked first (reachability + collisions); if any part
+   fails, nothing moves and the panel says where. STOP or any manual input cancels a run.
+5. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
+6. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an
    episode to plot it and draw its end-effector path; **▶ state** / **▶ cmd** replay it;
    **JSON** / **NPZ** export it. Episodes are stored in `data/episodes/`.
-6. Left sidebar → **Start task**: arm, pick the red cube, set it down in the green square and let
+7. Left sidebar → **Start task**: arm, pick the red cube, set it down in the green square and let
    go. The checklist turns green and the attempt is saved as success (or failure on timeout/abort).
-7. Control mode **Webcam hand tracking** → Start camera → Calibrate (open hand, still) → tick
+8. Control mode **Webcam hand tracking** → Start camera → Calibrate (open hand, still) → tick
    Control active → Arm. Open hand moves, fist clutches, pinch grips.
-8. Control mode **Gamepad** (press a button so the browser exposes the pad) → Arm. Hold **LT**
+9. Control mode **Gamepad** (press a button so the browser exposes the pad) → Arm. Hold **LT**
    and use the left stick (horizontal, relative to the view) and right stick (up/down); **A**
    gripper, **B** STOP, **LB/RB** switch arm. Releasing LT holds the robot.
 

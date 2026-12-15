@@ -1,3 +1,4 @@
+import { snapTargetToEe } from '../controls/targetActions'
 import { useTeleop, type ControlMode } from '../stores/teleop'
 import { TaskPanel } from '../tasks/TaskPanel'
 import { CameraPanel } from './CameraPanel'
@@ -9,6 +10,7 @@ const MODES: { id: ControlMode; label: string; hint: string }[] = [
   { id: 'cartesian', label: 'Cartesian jog', hint: 'Incremental moves + keyboard' },
   { id: 'webcam', label: 'Webcam hand tracking', hint: 'MediaPipe, runs locally in the browser' },
   { id: 'gamepad', label: 'Gamepad', hint: 'Browser Gamepad API; hold LT to move' },
+  { id: 'trajectory', label: 'Waypoint trajectory', hint: 'Place waypoints, then the robot follows the checked path' },
 ]
 
 export function LeftSidebar() {
@@ -37,7 +39,12 @@ export function LeftSidebar() {
       <section className="panel">
         <header>Control mode</header>
         {MODES.map((m) => (
-          <button key={m.id} className={`list-item ${mode === m.id ? 'active' : ''}`} onClick={() => set({ mode: m.id })} title={m.hint}>
+          <button key={m.id} className={`list-item ${mode === m.id ? 'active' : ''}`} onClick={() => {
+            // The target is a free cursor in trajectory mode: re-anchor it on the real gripper when
+            // entering or leaving, so nothing jumps to a cursor position.
+            if ((m.id === 'trajectory') !== (mode === 'trajectory')) snapTargetToEe()
+            set({ mode: m.id })
+          }} title={m.hint}>
             <span>{m.label}</span>
           </button>
         ))}

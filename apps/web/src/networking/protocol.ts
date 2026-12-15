@@ -1,6 +1,6 @@
 // OpenTeleop wire protocol v0.1 — mirrors backend/openteleop/api/protocol.py.
 // SI units. World frame: +Z up, right-handed. Quaternions are (w, x, y, z).
-export const PROTOCOL_VERSION = '0.6'
+export const PROTOCOL_VERSION = '0.7'
 
 export type Vec3 = [number, number, number]
 export type QuatWXYZ = [number, number, number, number]
@@ -157,7 +157,27 @@ export interface StateMsg {
   recording: { episode_id: string; duration: number } | null
   playback: PlaybackStatus | null
   task: TaskState | null
+  trajectory: TrajectoryStatus | null
   bodies: number[] // nbody * 7: px py pz qw qx qy qz
+}
+
+export interface TrajectoryWaypoint {
+  position: Vec3
+  quaternion?: QuatWXYZ | null
+  approach_pitch?: number | null
+  /** Gripper opening (0 closed .. 1 open) commanded on arrival. */
+  gripper?: number | null
+  dwell_s?: number | null
+}
+
+export interface TrajectoryStatus {
+  arm: string
+  status: 'running' | 'done' | 'cancelled'
+  reason: string | null
+  t: number
+  duration: number
+  reached: number
+  waypoints: number
 }
 
 export type ServerMsg =
@@ -165,6 +185,7 @@ export type ServerMsg =
   | { type: 'robot_loaded'; capabilities: Capabilities }
   | { type: 'reset_done'; seq: number }
   | { type: 'control_changed'; owner: number }
+  | { type: 'trajectory_accepted'; seq: number; duration: number }
   | { type: 'pong'; seq: number; client_time: number; server_time: number }
   | { type: 'error'; code: string; message: string; seq?: number }
   | { type: 'warning'; code: string; seq?: number }
@@ -192,6 +213,8 @@ export type ClientCommand =
   | { type: 'reset' }
   | { type: 'stop' }
   | { type: 'take_control' }
+  | { type: 'trajectory_run'; arm?: string; speed: number; waypoints: TrajectoryWaypoint[] }
+  | { type: 'trajectory_cancel' }
 
 export interface RobotSummary {
   id: string

@@ -1,4 +1,8 @@
-# OpenTeleop WebSocket protocol — v0.6
+# OpenTeleop WebSocket protocol — v0.7
+
+v0.7 (additive): `trajectory_run` / `trajectory_cancel`, the `trajectory_accepted` reply and
+`state.trajectory`; error codes `trajectory_invalid`, `trajectory_unreachable`,
+`trajectory_collision`, `trajectory_stale`, `no_trajectory`.
 
 v0.6 (additive): `take_control` and the `control_changed` event (an explicit, stop-on-handover
 switch of the controlling window); `stop` is honoured from any window and does not transfer
@@ -39,6 +43,8 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 | `gripper` | `opening ∈ [0,1]`, `source?`, `arm?` | 0 = closed |
 | `reset` | — | deterministic initial state |
 | `stop` | — | disarm + hold measured configuration (or exit replay); accepted from **any** window |
+| `trajectory_run` | `waypoints[1..50]` (`position[3]`, `quaternion[4]?`, `approach_pitch?`, `gripper?` 0..1 on arrival, `dwell_s?` 0..10), `speed` (m/s, ≤ 0.3), `arm?` | the whole straight-line path from the current commanded pose is checked first (IK every 5 mm / 3°, collision between samples); any failure rejects it and nothing moves. Then the robot follows exactly that joint path, never faster than `speed` or 80 % of a joint's velocity limit. Cancelled by `stop`, disarming, any manual motion command, a reset or robot switch. Simulation only. |
+| `trajectory_cancel` | — | cancel a running trajectory (the robot holds where it is) |
 | `take_control` | — | become the controlling window; if another window had control the robot is stopped (disarmed, holding) first |
 | `record_start` | `task`, `notes`, `control_mode?` | starts an episode |
 | `record_stop` | `outcome: success\|failure\|unlabeled` | ends and saves the episode |
@@ -60,13 +66,14 @@ rejected with `not_owner`, except `stop`.
 |---|---|
 | `welcome` | `protocol`, `client_id`, `capabilities` |
 | `robot_loaded` | `capabilities` |
-| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `task{task_id,title,description,status,end_reason,elapsed,time_limit,checks{…},dwell,dwell_required,episode_id,arms_contacted,seed}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
+| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `task{task_id,title,description,status,end_reason,elapsed,time_limit,checks{…},dwell,dwell_required,episode_id,arms_contacted,seed,max_lift}\|null`, `trajectory{arm,status: running\|done\|cancelled,reason,t,duration,reached,waypoints}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
 | `pong` | `seq`, `client_time`, `server_time` |
 | `reset_done` | `seq` |
 | `recording_started` | `episode_id` |
 | `episode_saved` | `episode` (summary) |
 | `warning` | `code`, `seq` |
-| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `hardware_disabled`, `hardware_unsupported`, `hardware_error`, `not_on_hardware`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active`, `collision`, `stopped_by_observer` |
+| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `hardware_disabled`, `hardware_unsupported`, `hardware_error`, `not_on_hardware`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active`, `collision`, `stopped_by_observer`, `trajectory_invalid`, `trajectory_unreachable`, `trajectory_collision`, `trajectory_stale`, `no_trajectory` |
+| `trajectory_accepted` | `seq`, `duration` (s) — the path was validated and is being followed |
 | `control_changed` | `owner` — the client id that now has control (compare with `welcome.client_id`) |
 
 `last_cmd_seq` is the seq of the last motion command applied by the runtime for the current

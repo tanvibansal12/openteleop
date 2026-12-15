@@ -1,4 +1,4 @@
-import { useTeleop } from '../stores/teleop'
+import { useTeleop, type WaypointDraft } from '../stores/teleop'
 import { streamTarget } from '../workspace/targetSender'
 import type { InputSource, QuatWXYZ, Vec3 } from '../networking/protocol'
 import { pitchOf } from './pitch'
@@ -71,3 +71,15 @@ export function stepLockedJoint(delta: number, source: InputSource = 'jog'): voi
 }
 
 const lastLocked: Record<string, { v: number; t: number }> = {}
+
+let nextWaypointId = 1
+
+/** Append the selected arm's cursor (its current target) as a waypoint. */
+export function addWaypointFromCursor(): void {
+  const s = useTeleop.getState()
+  const arm = s.selectedArm
+  const t = s.targets[arm]
+  if (!t) return
+  const wp: WaypointDraft = { id: nextWaypointId++, arm, pos: [...t.pos], quat: [...t.quat], gripper: 'none', ...(t.pitch !== undefined ? { pitch: t.pitch } : {}) }
+  s.set({ waypoints: [...s.waypoints, wp], trajError: null })
+}

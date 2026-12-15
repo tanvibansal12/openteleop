@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-PROTOCOL_VERSION = "0.6"
+PROTOCOL_VERSION = "0.7"
 
 
 class _Msg(BaseModel):
@@ -130,6 +130,35 @@ class TaskStart(_Msg):
     seed: int | None = Field(default=None, ge=0, le=2**31 - 1)  # None = default layout
 
 
+class TrajectoryWaypointMsg(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    position: Annotated[list[float], Field(min_length=3, max_length=3)]
+    quaternion: Annotated[list[float], Field(min_length=4, max_length=4)] | None = None
+    approach_pitch: float | None = Field(default=None, ge=-1.5708, le=1.5708, allow_inf_nan=False)
+    gripper: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)  # opening on arrival
+    dwell_s: float | None = Field(default=None, ge=0.0, le=10.0, allow_inf_nan=False)
+
+    @field_validator("position", "quaternion")
+    @classmethod
+    def _finite(cls, v: list[float] | None) -> list[float] | None:
+        if v is not None and not all(math.isfinite(x) for x in v):
+            raise ValueError("non-finite value")
+        return v
+
+
+class TrajectoryRunMsg(_Msg):
+    """Validate the whole path, then follow it (see control/trajectory.py)."""
+
+    type: Literal["trajectory_run"]
+    arm: str | None = Field(default=None, max_length=32)
+    waypoints: Annotated[list[TrajectoryWaypointMsg], Field(min_length=1, max_length=50)]
+    speed: float = Field(gt=0.0, le=0.3, allow_inf_nan=False)  # [m/s] end-effector speed
+
+
+class TrajectoryCancel(_Msg):
+    type: Literal["trajectory_cancel"]
+
+
 class TaskAbort(_Msg):
     type: Literal["task_abort"]  # aborts a running task (failure) or dismisses a finished one
 
@@ -150,7 +179,9 @@ ClientMessage = Annotated[
     | PlaybackStart
     | PlaybackControl
     | TaskStart
-    | TaskAbort,
+    | TaskAbort
+    | TrajectoryRunMsg
+    | TrajectoryCancel,
     Field(discriminator="type"),
 ]
 client_message = TypeAdapter(ClientMessage)
