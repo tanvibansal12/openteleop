@@ -11,6 +11,7 @@ import { streamTarget } from './targetSender'
 import { EpisodePath } from './EpisodePath'
 import { ViewBasisTracker } from './viewBasis'
 import { hasControl, useTeleop } from '../stores/teleop'
+import { TrajectoryPath } from './TrajectoryPath'
 
 // MuJoCo convention: +Z up. Must be set before any camera/control is created.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1)
@@ -36,7 +37,7 @@ function useEeDrag() {
     (e: ThreeEvent<PointerEvent>, arm: string) => {
       const st = useTeleop.getState()
       const target = st.targets[arm]
-      if (!st.state?.armed || !hasControl(st) || st.mode !== 'direct' || !target || e.button !== 0) return
+      if (!st.state?.armed || !hasControl(st) || (st.mode !== 'direct' && st.mode !== 'trajectory') || !target || e.button !== 0) return
       e.stopPropagation()
       st.set({ selectedArm: arm })
       const n = new THREE.Vector3()
@@ -109,6 +110,7 @@ function Scene({ rotate }: { rotate: boolean }) {
       <RobotModel onEePointerDown={onEeDown} />
       {caps?.arms.map((a) => <EeFrame key={a.id} arm={a.id} size={(bimanual ? 0.08 : 0.12) * scale} />)}
       <EpisodePath />
+      <TrajectoryPath />
       <ViewBasisTracker />
       {mode !== 'joint' && !replaying && caps?.arms.map((a) => <TargetGizmo key={a.id} arm={a.id} rotate={rotate} />)}
       {mode !== 'joint' && <WorkspaceBox />}

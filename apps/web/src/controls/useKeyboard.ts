@@ -1,7 +1,7 @@
 // Keyboard teleop: drives the same target/IK pipeline as the gizmo.
 import { useEffect } from 'react'
 import { useTeleop } from '../stores/teleop'
-import { jog, setPitch, stepLockedJoint } from './targetActions'
+import { addWaypointFromCursor, jog, setPitch, stepLockedJoint } from './targetActions'
 
 const STEP_M = 0.005
 const KEYMAP: Record<string, [number, number]> = { w: [0, 1], s: [0, -1], a: [1, 1], d: [1, -1], e: [2, 1], q: [2, -1] }
@@ -29,6 +29,8 @@ export function useKeyboard(): void {
         jog(axis, sign * STEP_M, 'keyboard')
       } else if (k === 'z' || k === 'x') {
         setPitch(((k === 'z' ? -5 : 5) * Math.PI) / 180, true, 'keyboard') // pitch down / up
+      } else if (k === 'p' && !e.repeat && s.mode === 'trajectory') {
+        addWaypointFromCursor()
       } else if (k === 'c' || k === 'v') {
         stepLockedJoint(((k === 'c' ? -5 : 5) * Math.PI) / 180, 'keyboard') // wrist roll
       } else if (k === 't' && !e.repeat) {

@@ -10,7 +10,18 @@ export interface Target {
   pitch?: number
 }
 
-export type ControlMode = 'direct' | 'joint' | 'cartesian' | 'webcam' | 'gamepad'
+export type ControlMode = 'direct' | 'joint' | 'cartesian' | 'webcam' | 'gamepad' | 'trajectory'
+
+export type GripperAction = 'none' | 'open' | 'close'
+
+export interface WaypointDraft {
+  id: number
+  arm: string
+  pos: Vec3
+  quat: QuatWXYZ
+  pitch?: number
+  gripper: GripperAction
+}
 
 export interface LogEntry {
   t: number
@@ -45,6 +56,10 @@ interface TeleopState {
   /** Episode whose trajectory is shown (path in 3D, joint plot). */
   selectedEpisode: string | null
   trajectory: Trajectory | null
+  /** Waypoint trajectory mode: the drafted waypoints, speed [m/s] and the last validation error. */
+  waypoints: WaypointDraft[]
+  trajSpeed: number
+  trajError: string | null
   send: (cmd: ClientCommand) => number | null
   set: (p: Partial<TeleopState>) => void
   pushLog: (level: LogEntry['level'], text: string) => void
@@ -75,6 +90,9 @@ export const useTeleop = create<TeleopState>((set, get) => ({
   tasks: [],
   selectedEpisode: null,
   trajectory: null,
+  waypoints: [],
+  trajSpeed: 0.05,
+  trajError: null,
   send: () => null,
   set: (p) => set(p),
   pushLog: (level, text) => {

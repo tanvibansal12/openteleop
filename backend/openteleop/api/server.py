@@ -21,6 +21,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 from pydantic import BaseModel, ValidationError
@@ -43,8 +44,11 @@ from openteleop.api.protocol import (
     TakeControl,
     TaskAbort,
     TaskStart,
+    TrajectoryCancel,
+    TrajectoryRunMsg,
     client_message,
 )
+from openteleop.control.trajectory import Plan, Waypoint
 from openteleop.recording.episode import Episode, EpisodeStore, Outcome
 from openteleop.robots.registry import REPO_ROOT, ROBOTS, get_robot
 from openteleop.runtime.runtime import Runtime
@@ -243,6 +247,22 @@ class Hub:
                 raise CommandRejected(
                     "not_owner", f"another window (client {self.owner}) has control; take control to drive"
                 )
+            plan: Plan | None = None
+            if isinstance(msg, TrajectoryRunMsg):
+                wps = [
+                    Waypoint(
+                        np.asarray(w.position, float),
+                        None if w.quaternion is None else np.asarray(w.quaternion, float),
+                        w.approach_pitch,
+                        w.gripper,
+                        w.dwell_s,
+                    )
+                    for w in msg.waypoints
+                ]
+                async with self.lock:
+                    planner = self.rt.trajectory_planner(msg.arm, wps, msg.speed)
+                # Validation (IK + collision along the whole path) off the control loop.
+                plan = await asyncio.to_thread(planner)
             episode: Episode | None = None
             if isinstance(msg, PlaybackStart):
                 try:
@@ -299,6 +319,12 @@ class Hub:
                     self.broadcast({"type": "recording_started", "episode_id": eid})
                 elif isinstance(msg, TaskAbort):
                     self.rt.abort_task()
+                elif isinstance(msg, TrajectoryRunMsg):
+                    assert plan is not None
+                    self.rt.run_trajectory(msg.seq, plan)
+                    c.send({"type": "trajectory_accepted", "seq": msg.seq, "duration": plan.duration})
+                elif isinstance(msg, TrajectoryCancel):
+                    self.rt.cancel_trajectory()
                 elif isinstance(msg, PlaybackControl):
                     pb = self.rt.playback
                     if pb is None:

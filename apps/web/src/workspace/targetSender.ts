@@ -9,7 +9,9 @@ const trailing: Record<string, number | undefined> = {}
 const source: Record<string, InputSource> = {}
 
 function sendNow(arm: string): void {
-  const { targets, caps, send } = useTeleop.getState()
+  const { targets, caps, send, mode } = useTeleop.getState()
+  // Trajectory mode: the target is a cursor for placing waypoints; it never drives the robot.
+  if (mode === 'trajectory') return
   const target = targets[arm]
   const armCaps = caps?.arms.find((a) => a.id === arm)
   if (!target || !armCaps) return

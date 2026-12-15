@@ -63,6 +63,8 @@ kbd { font: 10px var(--mono); border: 1px solid var(--line-2); border-radius: 2p
 .panel > header button:last-child { margin-left: auto; }
 .panel.small { font-size: 11px; }
 .hint { color: var(--fg-dim); font-size: 11px; margin-top: 4px; }
+.hint.err { color: var(--err); }
+.row { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .kv { display: flex; justify-content: space-between; align-items: center; padding: 1px 0; }
 .kv > span:first-child { color: var(--fg-dim); }
 

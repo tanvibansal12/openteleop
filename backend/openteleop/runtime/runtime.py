@@ -14,6 +14,8 @@ Setpoint pipeline (arm joints):
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -23,6 +25,7 @@ from numpy.typing import NDArray
 
 from openteleop.adapters.base import RobotAdapter
 from openteleop.adapters.mujoco_sim import MujocoAdapter, subtree_bodies
+from openteleop.control.trajectory import Plan, TrajectoryRun, Waypoint, plan_trajectory
 from openteleop.kinematics.collision import Collision, CollisionChecker
 from openteleop.kinematics.ik import IkResult, IkSolver
 from openteleop.recording.episode import Episode
@@ -68,6 +71,7 @@ class Runtime:
             # The twin of a physical arm shows the arm only: simulated cubes would be fictional
             # objects next to a real robot.
             scene = "empty"
+        self._cancel_trajectory("robot switched")
         self._end_task("failure", "robot_switch")
         self.task = None
         self._end_recording("robot_switch")
@@ -85,15 +89,7 @@ class Runtime:
             a.id: IkSolver(m, a.ee_site, a.joints, hold_axis=a.approach_axis, locked=a.ik_locked_joints)
             for a in robot.arms
         }
-        home_qpos = self.adapter.data.qpos.copy()
-        home_qpos[self.adapter.arm_qadr] = np.array(robot.home)
-        self.collision = CollisionChecker(
-            m,
-            robot_bodies=set().union(*self.adapter.arm_bodies.values()),
-            ee_subtrees=[subtree_bodies(m, int(m.site_bodyid[s])) for s in self.adapter.site_ids],
-            object_bodies=set(self.adapter.object_ids),
-            home_qpos=home_qpos,
-        )
+        self.collision = self._new_collision_checker()
         self.vmax = np.array(robot.max_joint_velocity)
         self.ws_lo = np.array(robot.workspace_min)
         self.ws_hi = np.array(robot.workspace_max)
@@ -110,6 +106,18 @@ class Runtime:
             q = self.adapter.get_state().q
             self.goal_q, self.cmd_q = q.copy(), q.copy()
             self.gripper_goal = self.gripper_cmd = self._hw_openings()
+
+    def _new_collision_checker(self) -> CollisionChecker:
+        m = self.adapter.model
+        home_qpos = self.adapter.data.qpos.copy()
+        home_qpos[self.adapter.arm_qadr] = np.array(self.robot.home)
+        return CollisionChecker(
+            m,
+            robot_bodies=set().union(*self.adapter.arm_bodies.values()),
+            ee_subtrees=[subtree_bodies(m, int(m.site_bodyid[s])) for s in self.adapter.site_ids],
+            object_bodies=set(self.adapter.object_ids),
+            home_qpos=home_qpos,
+        )
 
     @property
     def simulated(self) -> bool:
@@ -162,6 +170,8 @@ class Runtime:
         if getattr(self, "hw", None) is not None:
             raise CommandRejected("not_on_hardware", "a physical arm cannot be reset; move it home under supervision")
         # A reset is a state discontinuity: it ends the episode so command replay stays valid.
+        self._cancel_trajectory("reset")
+        self.trajectory: TrajectoryRun | None = None
         self._end_task("failure", "reset")
         self.task = None
         self._end_recording("reset")
@@ -189,6 +199,8 @@ class Runtime:
             raise CommandRejected("playback_active", "stop playback before arming")
         if armed != self.armed and self.recorder is not None:
             self.recorder.event("arm" if armed else "disarm", sim_time=self.adapter.data.time)
+        if not armed:
+            self._cancel_trajectory("disarmed")
         if armed and not self.armed:
             # Re-arm from the current measured state: never resume an old goal.
             q = self.adapter.get_state().q
@@ -201,6 +213,7 @@ class Runtime:
         if self.playback is not None:
             self.stop_playback()
             return
+        self._cancel_trajectory("STOP")
         if self.recorder is not None:
             self.recorder.event("stop", sim_time=self.adapter.data.time)  # operator intervention
         self.armed = False
@@ -230,6 +243,7 @@ class Runtime:
 
     def joint_targets(self, seq: int, targets: dict[str, float], source: str | None = None) -> bool:
         self._require_armed()
+        self._cancel_trajectory("operator input")
         self.last_source = source or "joint"
         unknown = set(targets) - set(self.robot.arm_joints)
         if unknown:
@@ -265,6 +279,7 @@ class Runtime:
         """approach_pitch [rad] (position-only arms with an approach axis): gripper elevation,
         -pi/2 = pointing straight down. None holds the current pitch."""
         self._require_armed()
+        self._cancel_trajectory("operator input")
         _, a = self._arm(arm)
         self.last_source = source or "cartesian"
         c = clamp_to_workspace(np.asarray(pos, float), self.ws_lo, self.ws_hi)
@@ -294,6 +309,7 @@ class Runtime:
 
     def gripper(self, seq: int, opening: float, source: str | None = None, arm: str | None = None) -> None:
         self._require_armed()
+        self._cancel_trajectory("operator input")
         i, a = self._arm(arm)
         self.last_source = source or "gripper"
         if a.gripper is None:
@@ -304,11 +320,75 @@ class Runtime:
         self.last_cmd_seq = seq
 
     # ---- control loop -------------------------------------------------------
+    # ---- trajectories -------------------------------------------------------
+    def _cancel_trajectory(self, reason: str) -> None:
+        tr = getattr(self, "trajectory", None)
+        if tr is not None and tr.status == "running":
+            tr.cancel(reason)
+            if self.recorder is not None:
+                self.recorder.event("trajectory_cancelled", {"reason": reason}, sim_time=self.adapter.data.time)
+
+    def trajectory_planner(self, arm: str | None, waypoints: list[Waypoint], speed: float) -> Callable[[], Plan]:
+        """Snapshot everything a plan needs (call under the runtime lock) and return a function that
+        validates and times the trajectory from the current commanded pose. The function touches no
+        live state (private IK / collision copies), so it can run on a worker thread."""
+        self._require_armed()
+        self._require_sim("trajectories")
+        i, a = self._arm(arm)
+        m = self.adapter.model
+        return functools.partial(
+            plan_trajectory,
+            arm=a.id,
+            arm_index=i,
+            ik=IkSolver(m, a.ee_site, a.joints, hold_axis=a.approach_axis, locked=a.ik_locked_joints),
+            collision=self._new_collision_checker(),
+            qpos_full=self.adapter.data.qpos.copy(),
+            arm_qadr=self.adapter.arm_qadr.copy(),
+            arm_slice=self.adapter.arm_slices[a.id],
+            goal_q=self.goal_q.copy(),
+            lower=self.adapter.lower.copy(),
+            upper=self.adapter.upper.copy(),
+            vmax=self.vmax.copy(),
+            ws_lo=self.ws_lo.copy(),
+            ws_hi=self.ws_hi.copy(),
+            pose_ik=a.ik_mode == "pose",
+            pitch_axis=a.approach_axis,
+            waypoints=list(waypoints),
+            speed=speed,
+            gripper_rate=GRIPPER_MAX_RATE,
+            collision_step=COLLISION_PATH_STEP,
+        )
+
+    def plan_trajectory(self, arm: str | None, waypoints: list[Waypoint], speed: float) -> Plan:
+        """Validate and time a trajectory (no motion). Raises CommandRejected if invalid."""
+        return self.trajectory_planner(arm, waypoints, speed)()
+
+    def run_trajectory(self, seq: int, plan: Plan) -> None:
+        """Start executing a validated plan. Rejected if the robot's goal changed since planning."""
+        self._require_armed()
+        if not np.allclose(plan.q[0], self.goal_q, atol=1e-6):
+            raise CommandRejected(
+                "trajectory_stale", "the robot moved while the trajectory was being checked; run it again"
+            )
+        self._cancel_trajectory("replaced")
+        self.trajectory = TrajectoryRun(plan)
+        self.last_source = "trajectory"
+        self.last_cmd_seq = seq
+        if self.recorder is not None:
+            self.recorder.event("trajectory_start", {"waypoints": len(plan.arrivals)}, sim_time=self.adapter.data.time)
+
+    def cancel_trajectory(self) -> None:
+        if self.trajectory is None or self.trajectory.status != "running":
+            raise CommandRejected("no_trajectory", "no trajectory is running")
+        self._cancel_trajectory("cancelled by operator")
+
     def tick(self) -> None:
         if self.playback is not None:
             self.playback.step()
             return
         dt = self.control_dt
+        if self.trajectory is not None and self.trajectory.status == "running":
+            self.trajectory.advance(dt, self.goal_q, self.gripper_goal)
         self.cmd_q = rate_limit(self.cmd_q, self.goal_q, self.vmax, dt)
         self.adapter.set_joint_targets(self.cmd_q)
         self.gripper_cmd = rate_limit(
@@ -412,6 +492,7 @@ class Runtime:
             raise CommandRejected("recording_active", "stop recording before playback")
         if ep.meta["robot_id"] != self.robot.id or ep.meta["scene"] != self.scene:
             self.load(ep.meta["robot_id"], ep.meta["scene"])
+        self._cancel_trajectory("playback")
         self.armed = False
         self._pre_playback = np.empty_like(ep.initial_state)
         spec = mujoco.mjtState.mjSTATE_INTEGRATION
@@ -554,5 +635,6 @@ class Runtime:
             else {"episode_id": self.recorder.id, "duration": self.recorder.elapsed(self)},
             "playback": None if self.playback is None else self.playback.status(),
             "task": None if self.task is None else self.task.status_dict(),
+            "trajectory": None if self.trajectory is None else self.trajectory.status_dict(),
             "bodies": np.round(self.adapter.body_poses(), 6).ravel().tolist(),
         }
