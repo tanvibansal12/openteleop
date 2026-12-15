@@ -18,6 +18,11 @@ from typing import Any, Literal
 import numpy as np
 from numpy.typing import NDArray
 
+# Input sources that are not a person: motion the planner generated (waypoint trajectories). The
+# recorder tags each sample with the last command's source, so the hold after a finished run also
+# counts, until an operator commands again. Datasets of human demonstrations exclude these.
+AUTONOMOUS_SOURCES = frozenset({"trajectory"})
+
 SCHEMA_VERSION = "openteleop.episode/0.2"  # 0.2: per-arm EE / gripper / IK channels
 Outcome = Literal["success", "failure", "unlabeled"]
 _ID_RE = re.compile(r"^[0-9]{8}T[0-9]{6}_[0-9a-f]{6}$")
@@ -83,7 +88,18 @@ class Episode:
 
     def summary(self) -> dict[str, Any]:
         keys = ("id", "robot_id", "scene", "created", "duration_s", "n_samples", "outcome", "task", "notes")
-        return {k: self.meta.get(k) for k in keys} | {"n_events": len(self.events)}
+        return {k: self.meta.get(k) for k in keys} | {"n_events": len(self.events), "autonomous": self.autonomous}
+
+    @property
+    def autonomous(self) -> bool:
+        """True if any sample was commanded by the planner rather than an operator input."""
+        return bool(AUTONOMOUS_SOURCES & set(self.meta.get("input_sources", [])))
+
+    def autonomous_mask(self) -> NDArray[np.bool_]:
+        """Per sample: commanded by the planner (see AUTONOMOUS_SOURCES)."""
+        names = list(self.meta.get("input_sources", []))
+        auto = np.array([n in AUTONOMOUS_SOURCES for n in names] or [False])
+        return auto[np.asarray(self.arrays["input_source"], dtype=np.int64)]
 
     def to_json(self) -> dict[str, Any]:
         """Full episode as JSON-serialisable data (export format)."""

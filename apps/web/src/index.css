@@ -172,3 +172,4 @@ select.outcome.success { color: var(--ok); } select.outcome.failure { color: var
 
 .pill.hw { color: var(--warn); } .pill.hw i { background: var(--warn); }
 .pill.viewonly { color: var(--warn); } .pill.viewonly i { background: var(--warn); }
+.tag-auto { display: inline-block; margin-right: 6px; padding: 0 5px; border: 1px solid var(--fg-dim); border-radius: 3px; font-size: 10px; color: var(--fg-dim); }

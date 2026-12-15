@@ -106,6 +106,8 @@ export interface EpisodeSummary {
   task: string
   notes: string
   n_events: number
+  /** Some samples were commanded by the planner (waypoint trajectory), not a person. */
+  autonomous: boolean
 }
 
 export interface ErrorMsg {

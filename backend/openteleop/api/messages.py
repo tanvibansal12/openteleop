@@ -214,6 +214,9 @@ class EpisodeSummary(_Model):
     task: str
     notes: str
     n_events: int
+    autonomous: bool = Field(
+        description="Some samples were commanded by the planner (waypoint trajectory), not a person."
+    )
 
 
 class Welcome(_Model):
