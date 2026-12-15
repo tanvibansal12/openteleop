@@ -18,7 +18,8 @@ What works today (all verified by tests and/or in the browser):
   in the loop with reachability/limit status and residuals.
 * Joint sliders (generated from the robot description), gripper control, Cartesian jog, keyboard.
 * Webcam hand tracking (MediaPipe, runs locally in the tab): clutched relative control, pinch to
-  grip, safe hold on tracking loss. **Not yet tested with a real hand**; see
+  grip, safe hold on tracking loss, and a both-hands mode on ALOHA (one hand per arm). **Not yet
+  tested with a real hand**; see
   [docs/HANDTRACKING.md](docs/HANDTRACKING.md).
 * Gamepad (browser Gamepad API): hold LT to move, sticks drive the end effector, A grips, B stops.
   Tested with a synthetic pad in the browser; **not yet with a physical controller**.

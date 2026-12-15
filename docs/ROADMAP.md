@@ -46,7 +46,13 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   0.2 (per-arm channels, 0.1 episodes upgraded on load). *`test_bimanual.py` (per-arm independence,
   shapes, handover predicate, scripted handover success); all runtime tests run on ALOHA; IK round
   trips per arm. Browser: handover task succeeded (39 s) and its episode replayed with Δq = 0.*
-  ☐ Bimanual webcam tracking (two hands) not implemented; webcam drives the selected arm.
+- ✅ Two-hand webcam tracking for multi-arm robots: the operator's left hand drives the first arm and the
+  right hand the second, each with its own clutch, pinch-to-grip and tracking-loss hold
+  ([HANDTRACKING.md](HANDTRACKING.md)). *`twoHands.test.ts` (6 tests incl. a mutation-checked
+  midline crossing); browser, real controller with synthetic two-hand frames on ALOHA: left hand moved only
+  the left arm (50 mm / 0 mm), right pinch closed only the right gripper, losing the left hand held the
+  left arm at its measured pose while the right hand kept control.* **Not tested with two real hands.**
+  ☐ Finger retargeting for dexterous hands.
 - ✅ ALOHA gravity feed-forward in the controller (physics unchanged): static sag 15.7 → 0.0 mm.
   *`test_gravity.py` (sag removed with it, still present without it, closed-form check against
   inverse dynamics, actuator validation, bit-exact command replay).*

@@ -1,4 +1,10 @@
-// Runs camera -> MediaPipe -> HandTeleop -> the shared command pipeline.
+// Runs camera -> MediaPipe -> HandTeleop(s) -> the shared command pipeline.
+//
+// Single-hand mode: one drive; the arm it moves is the selected arm at the moment of engagement.
+// Both-hands mode (multi-arm robots): the operator's left hand drives the robot's first arm and
+// the right hand the second (HandAssigner decides which detection is which hand). Each drive has
+// its own state machine: clutch, pinch-to-grip and tracking-loss hold are per hand, so losing one
+// hand holds only that arm.
 import type { HandLandmarker } from '@mediapipe/tasks-vision'
 import { useTeleop } from '../stores/teleop'
 import { snapTargetToEe } from '../controls/targetActions'
@@ -6,10 +12,29 @@ import { streamTarget } from '../workspace/targetSender'
 import { viewBasis } from '../workspace/viewBasis'
 import type { Vec3 } from '../networking/protocol'
 import { createHandLandmarker, type Delegate } from './mediapipe'
-import { HandTeleop, type HandOutput } from './handTeleop'
+import { HandTeleop, type HandOutput, type HandTeleopConfig } from './handTeleop'
+import { HandAssigner, type Detection, type Side } from './twoHands'
 import type { Landmark } from './gestures'
 
 const STALE_MS = 250 // no new video frame for this long => tracking lost
+
+export type DriveId = 'single' | Side
+
+interface Drive {
+  teleop: HandTeleop
+  anchorArm: string | null // arm being driven; fixed per engagement
+  anchorPos: Vec3 | null
+  anchorBasis: { right: Vec3; into: Vec3 } | null
+  out: HandOutput | null
+  score: number
+}
+
+export interface DriveStats {
+  out: HandOutput | null
+  score: number
+  calibrated: boolean
+  arm: string | null
+}
 
 export interface WebcamStats {
   running: boolean
@@ -17,16 +42,20 @@ export interface WebcamStats {
   delegate: Delegate | null
   fps: number
   inferMs: number
-  score: number
-  out: HandOutput | null
-  landmarks: Landmark[] | null
+  /** Hands to draw, tagged with the drive they feed (null: detected but unused). */
+  hands: { landmarks: Landmark[]; drive: DriveId | null }[]
+  drives: Partial<Record<DriveId, DriveStats>>
   error: string | null
 }
 
+const newDrive = (): Drive => ({ teleop: new HandTeleop(), anchorArm: null, anchorPos: null, anchorBasis: null, out: null, score: 0 })
+
 export class WebcamController {
-  readonly teleop = new HandTeleop()
   enabled = false // operator's "webcam control active" switch
-  stats: WebcamStats = { running: false, loading: false, delegate: null, fps: 0, inferMs: 0, score: 0, out: null, landmarks: null, error: null }
+  private bimanual = false
+  readonly drives: Record<DriveId, Drive> = { single: newDrive(), left: newDrive(), right: newDrive() }
+  private readonly assigner = new HandAssigner()
+  stats: WebcamStats = { running: false, loading: false, delegate: null, fps: 0, inferMs: 0, hands: [], drives: {}, error: null }
   onUpdate: (() => void) | null = null
   private landmarker: HandLandmarker | null = null
   private stream: MediaStream | null = null
@@ -35,9 +64,40 @@ export class WebcamController {
   private watchdog: number | undefined
   private lastFrame = 0
   private lastVideoTime = -1
-  private anchorPos: Vec3 | null = null
-  private anchorArm: string | null = null // arm being driven; fixed per engagement
-  private anchorBasis: { right: Vec3; into: Vec3 } | null = null
+
+  /** Drives used in the current mode. */
+  activeDrives(): DriveId[] {
+    return this.bimanual ? ['left', 'right'] : ['single']
+  }
+
+  isBimanual(): boolean {
+    return this.bimanual
+  }
+
+  /** Switch modes; any engaged drive first holds (as on tracking loss), so nothing jumps. */
+  setBimanual(on: boolean): void {
+    if (on === this.bimanual) return
+    const now = performance.now()
+    for (const id of this.activeDrives()) this.stepDrive(id, null, 0, 1, now)
+    this.bimanual = on
+    this.assigner.reset()
+    this.onUpdate?.()
+  }
+
+  /** Apply a settings change to every drive. */
+  configure(patch: Partial<HandTeleopConfig>): void {
+    for (const d of Object.values(this.drives)) Object.assign(d.teleop.cfg, patch)
+  }
+
+  /** Calibrate the drives of the current mode (both hands in view, open and still). */
+  startCalibration(): void {
+    for (const id of this.activeDrives()) this.drives[id].teleop.startCalibration()
+    this.assigner.reset()
+  }
+
+  calibrated(): boolean {
+    return this.activeDrives().every((id) => this.drives[id].teleop.calibration !== null)
+  }
 
   async start(video: HTMLVideoElement): Promise<void> {
     try {
@@ -73,7 +133,7 @@ export class WebcamController {
     this.stream = null
     if (this.video) this.video.srcObject = null
     this.video = null
-    if (this.stats.running) this.process(null, 0, 1) // engaged -> hold
+    if (this.stats.running) this.process([], 1) // engaged -> hold
     this.stats.running = false
     this.onUpdate?.()
   }
@@ -101,51 +161,91 @@ export class WebcamController {
     this.lastFrame = now
     this.stats.fps = this.stats.fps ? 0.9 * this.stats.fps + 0.1 * (1000 / Math.max(dt, 1)) : 1000 / Math.max(dt, 1)
     this.stats.inferMs = this.stats.inferMs ? 0.9 * this.stats.inferMs + 0.1 * inferMs : inferMs
-    const lm = res.landmarks[0] ?? null
-    this.process(lm, res.handedness[0]?.[0]?.score ?? 0, v.videoWidth / v.videoHeight, now)
+    const dets: Detection[] = res.landmarks.map((lm, i) => ({ landmarks: lm, score: res.handedness[i]?.[0]?.score ?? 0 }))
+    this.process(dets, v.videoWidth / v.videoHeight, now)
   }
 
   private checkStale(): void {
-    if (this.stats.running && performance.now() - this.lastFrame > STALE_MS) this.process(null, 0, 1)
+    if (this.stats.running && performance.now() - this.lastFrame > STALE_MS) this.process([], 1)
   }
 
-  private process(lm: Landmark[] | null, score: number, aspect: number, now = performance.now()): void {
-    const out = this.teleop.step({ t: now / 1000, landmarks: lm, score, aspect }, this.active())
-    this.stats.score = score
-    this.stats.landmarks = lm
-    this.stats.out = out
+  /** One camera frame (or a staleness tick with no detections). */
+  process(dets: Detection[], aspect: number, now = performance.now()): void {
+    const hands: WebcamStats['hands'] = []
+    if (this.bimanual) {
+      const a = this.assigner.assign(dets, now / 1000, aspect)
+      for (const side of ['left', 'right'] as Side[]) {
+        const d = a[side]
+        if (d) hands.push({ landmarks: d.landmarks, drive: side })
+        this.stepDrive(side, d?.landmarks ?? null, d?.score ?? 0, aspect, now)
+      }
+      for (const d of dets) if (d !== a.left && d !== a.right) hands.push({ landmarks: d.landmarks, drive: null })
+    } else {
+      const best = [...dets].sort((x, y) => y.score - x.score)[0]
+      if (best) hands.push({ landmarks: best.landmarks, drive: 'single' })
+      for (const d of dets) if (d !== best) hands.push({ landmarks: d.landmarks, drive: null })
+      this.stepDrive('single', best?.landmarks ?? null, best?.score ?? 0, aspect, now)
+    }
+    this.stats.hands = hands
+    this.stats.drives = Object.fromEntries(
+      this.activeDrives().map((id) => {
+        const d = this.drives[id]
+        return [id, { out: d.out, score: d.score, calibrated: d.teleop.calibration !== null, arm: this.armFor(id) }]
+      }),
+    )
+    this.onUpdate?.()
+  }
+
+  /** Arm a drive moves: fixed by side in both-hands mode, else the selected arm. */
+  private armFor(id: DriveId): string | null {
     const s = useTeleop.getState()
+    const arms = s.caps?.arms ?? []
+    if (id === 'left') return arms[0]?.id ?? null
+    if (id === 'right') return arms[1]?.id ?? null
+    return this.drives.single.anchorArm ?? s.selectedArm
+  }
+
+  private stepDrive(id: DriveId, lm: Landmark[] | null, score: number, aspect: number, now: number): void {
+    const drive = this.drives[id]
+    const out = drive.teleop.step({ t: now / 1000, landmarks: lm, score, aspect }, this.active() && this.armFor(id) !== null)
+    drive.out = out
+    drive.score = score
+    const s = useTeleop.getState()
+    const label = id === 'single' ? 'hand' : `${id} hand`
     for (const ev of out.events) {
       if (ev === 'anchor') {
-        const arm = s.selectedArm
+        const arm = id === 'single' ? s.selectedArm : this.armFor(id)
+        if (!arm) continue
         if (!s.targets[arm]) snapTargetToEe(arm)
         const t = useTeleop.getState().targets[arm]
-        this.anchorArm = arm
-        this.anchorPos = t ? ([...t.pos] as Vec3) : null
-        this.anchorBasis = { right: [...viewBasis.right] as Vec3, into: [...viewBasis.into] as Vec3 } // frozen per engagement
+        drive.anchorArm = arm
+        drive.anchorPos = t ? ([...t.pos] as Vec3) : null
+        drive.anchorBasis = { right: [...viewBasis.right] as Vec3, into: [...viewBasis.into] as Vec3 } // frozen per engagement
       } else if (ev === 'hold') {
         // Stop at the MEASURED pose: the last target may be ahead of the velocity-limited robot.
-        const arm = this.anchorArm ?? s.selectedArm
-        this.anchorPos = null
-        snapTargetToEe(arm)
-        streamTarget('webcam', arm)
-        s.pushLog('warn', 'hand tracking lost: holding position')
+        const arm = drive.anchorArm ?? this.armFor(id)
+        drive.anchorPos = null
+        if (arm) {
+          snapTargetToEe(arm)
+          streamTarget('webcam', arm)
+        }
+        s.pushLog('warn', `${label} tracking lost: holding ${arm ?? 'position'}`)
       } else if (ev === 'grip_close' || ev === 'grip_open') {
-        s.send({ type: 'gripper', opening: ev === 'grip_close' ? 0 : 1, source: 'webcam', arm: this.anchorArm ?? s.selectedArm })
+        const arm = drive.anchorArm ?? this.armFor(id)
+        if (arm) s.send({ type: 'gripper', opening: ev === 'grip_close' ? 0 : 1, source: 'webcam', arm })
       } else if (ev === 'calibrated') {
-        const c = this.teleop.calibration
-        if (c) s.pushLog('info', `hand calibrated: palm ${(c.palmSize * 100).toFixed(1)} % of image height, jitter ${(c.jitter * 1000).toFixed(2)} ‰`)
+        const c = drive.teleop.calibration
+        if (c) s.pushLog('info', `${label} calibrated: palm ${(c.palmSize * 100).toFixed(1)} % of image height, jitter ${(c.jitter * 1000).toFixed(2)} ‰`)
       }
     }
-    const arm = this.anchorArm
+    const arm = drive.anchorArm
     const target = arm ? s.targets[arm] : undefined
-    if (out.offset && this.anchorPos && this.anchorBasis && arm && target) {
+    if (out.offset && drive.anchorPos && drive.anchorBasis && arm && target) {
       const [r, u, f] = out.offset
-      const { right, into } = this.anchorBasis
-      const p: Vec3 = [0, 1, 2].map((i) => this.anchorPos![i] + r * right[i] + f * into[i] + (i === 2 ? u : 0)) as Vec3
+      const { right, into } = drive.anchorBasis
+      const p: Vec3 = [0, 1, 2].map((i) => drive.anchorPos![i] + r * right[i] + f * into[i] + (i === 2 ? u : 0)) as Vec3
       s.setTarget(arm, p, target.quat, true)
       streamTarget('webcam', arm)
     }
-    this.onUpdate?.()
   }
 }
