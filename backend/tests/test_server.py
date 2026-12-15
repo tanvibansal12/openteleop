@@ -251,3 +251,22 @@ def test_second_window_is_rejected_until_it_takes_control() -> None:
         while st["armed"]:
             st = _recv_until(b, "state")
         assert st["owner"] == b_id  # and does not take control
+
+
+def test_replies_and_ik_state_match_protocol_types() -> None:
+    """Drives the messages the rest of the suite does not (pong, reset_done, warning, a state
+    carrying an IK report); conftest validates each one against openteleop/api/messages.py."""
+    with TestClient(app) as c, c.websocket_connect("/ws") as ws:
+        ws.send_json({"type": "ping", "seq": 0, "client_time": 12.5})
+        assert _recv_until(ws, "pong")["client_time"] == 12.5
+        ws.send_json({"type": "set_armed", "seq": 1, "armed": True})
+        ws.send_json({"type": "joint_targets", "seq": 2, "targets": {"shoulder_pan": 99.0}})
+        assert _recv_until(ws, "warning")["code"] == "joint_limit_clamped"
+        ws.send_json({"type": "cartesian_target", "seq": 3, "position": [0.2, 0.0, 0.15]})
+        for _ in range(200):
+            st = _recv_until(ws, "state")
+            if "arm" in st["ik"]:
+                break
+        assert st["ik"]["arm"]["seq"] == 3
+        ws.send_json({"type": "reset", "seq": 4})
+        assert _recv_until(ws, "reset_done")["seq"] == 4

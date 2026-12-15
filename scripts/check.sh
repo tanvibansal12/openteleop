@@ -7,6 +7,7 @@ cd "$ROOT/backend"
 .venv/bin/ruff format --check openteleop tests
 .venv/bin/mypy openteleop
 .venv/bin/python -m pytest -q
+.venv/bin/python -m openteleop.api.codegen --check  # frontend protocol types are generated
 cd "$ROOT/apps/web"
 npx tsc -b
 npm run lint

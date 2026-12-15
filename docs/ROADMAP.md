@@ -35,7 +35,7 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
 - ✅ Stale-command rejection, NaN rejection, arming, stop, watchdog, ownership, disconnect → disarm.
 - ✅ Measured latency displayed (ping RTT and command→state).
 - ☐ Table-height scene (currently the ground plane is the work surface).
-- ✅ Target-zone marker for place tasks (`pick_place` scene). ☐ Containers.
+- ✅ Target-zone marker for place tasks (`pick_place` scene). ✅ Containers (`container` scene, open box).
 
 ## M4 — Cross-embodiment ✅ (partially)
 
@@ -90,7 +90,7 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   *10 vitest tests on synthetic landmark streams; browser: local model load, 5–7 ms GPU inference,
   synthetic-landmark end-to-end run through the real controller.* **Not yet tested with a real hand
   on a real webcam; thresholds untuned.**
-- ☐ Bimanual hand tracking, finger retargeting for dexterous hands.
+- ✅ Bimanual hand tracking (see M4). ☐ Finger retargeting for dexterous hands.
 - ✅ Gamepad (browser Gamepad API, standard mapping) through the same intent pipeline: LT deadman,
   left stick horizontal in the view frame, right stick vertical, A gripper, B STOP (any mode),
   LB/RB arm switch; radial deadzone + squared response; the integrated target is kept within 3 cm
@@ -99,7 +99,19 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   backend): no motion without deadman, 35 mm move with it, 0.00 mm drift after release, A toggles
   the gripper, B disarms.* **Not yet tried with a physical controller.** Orientation (pose-IK
   robots) is not commandable from the pad.
-- ☐ Velocity-mode intents for continuous inputs (makes the watchdog meaningful for streaming).
+- ✗ Velocity-mode intents for continuous inputs: **dropped after measurement.** The premise was
+  that position streaming needs it to fail safe; it already does. A stalled gamepad stream (deadman
+  still held, socket alive) leaves the robot to finish the client's leashed lead and stop:
+  measured 0.4–7.5 mm (SO-101) and 4–21 mm (Panda) at 5–15 cm/s with 0–50 ms latency, never more
+  than the 30 mm leash. A server-side velocity lease cannot do much better: travel after a stall is
+  speed × (lease + latency), ≈ 22 mm at 15 cm/s with 100 + 50 ms. Webcam (absolute, hold on loss),
+  drag (absolute) and keys (discrete steps) cannot run away either.
+- ✅ Waypoint trajectories: place waypoints, the whole straight-line path is checked (IK every
+  5 mm / 3°, collisions between samples) before anything moves, then followed exactly; any manual
+  input cancels. *`test_trajectory.py` (task success by trajectory on SO-101 and Panda, speed and
+  joint-velocity bounds with zero setpoint lag, unreachable / collision / out-of-workspace
+  rejections leave the goal untouched, cancellation, stale plans); browser: 8-waypoint pick and
+  place scored success (lifted 81 mm), an unreachable waypoint was rejected with nothing moving.*
 
 ## M6 — Data infrastructure ✅
 
@@ -147,8 +159,13 @@ See [EPISODES.md](EPISODES.md).
 ## M7 — Release
 
 - ✅ CI (GitHub Actions: `setup.sh` + `check.sh` on Python 3.11 and 3.13; LeRobot round-trip job).
-- ✅ Frontend unit tests (vitest) for hand teleop and gamepad. ☐ Protocol/type drift, model loader.
-- ☐ Protocol schema generated from one source (pydantic → JSON Schema → TS).
+- ✅ Frontend unit tests (vitest) for hand teleop and gamepad. ✅ Protocol/type drift (below). ☐ Model loader.
+- ✅ Protocol types generated from one source: pydantic (`api/protocol.py`, `api/messages.py`) →
+  JSON Schema → TS (`api/codegen.py`, both directions). *Every message the server sends in the
+  test suite is validated against the models (all 11 message types exercised; mutation-checked:
+  a model missing a sent field fails 10 tests, a dropped field fails 2); removing a model field
+  the UI uses breaks `tsc` at each use; `codegen --check` in `scripts/check.sh` fails on a stale
+  file.* REST payloads (`/api/robots`, episodes, tasks) are still hand-typed.
 - ✅ CONTRIBUTING.md. ☐ Demo recording.
 
 ## Known limitations
