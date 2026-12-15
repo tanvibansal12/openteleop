@@ -1,6 +1,6 @@
 // OpenTeleop wire protocol v0.1 — mirrors backend/openteleop/api/protocol.py.
 // SI units. World frame: +Z up, right-handed. Quaternions are (w, x, y, z).
-export const PROTOCOL_VERSION = '0.5'
+export const PROTOCOL_VERSION = '0.6'
 
 export type Vec3 = [number, number, number]
 export type QuatWXYZ = [number, number, number, number]
@@ -21,6 +21,14 @@ export interface ArmCaps {
   ee_site: string
   ee_body: string
   gripper: { joints: string[]; home: number } | null
+  /** World point on the arm's vertical base axis; null if the first joint is not vertical. */
+  yaw_pivot: Vec3 | null
+  /** Position-only arms: EE-site frame column along the gripper (pitch is commandable), else null. */
+  approach_axis: number | null
+  /** "Top-down" pitch preset [rad] for approach_axis arms. */
+  top_down_pitch: number | null
+  /** Joints Cartesian IK never moves (e.g. SO-101 wrist roll); set via joint targets. */
+  ik_locked_joints: string[]
 }
 
 export interface Capabilities {
@@ -156,6 +164,7 @@ export type ServerMsg =
   | { type: 'welcome'; protocol: string; client_id: number; capabilities: Capabilities }
   | { type: 'robot_loaded'; capabilities: Capabilities }
   | { type: 'reset_done'; seq: number }
+  | { type: 'control_changed'; owner: number }
   | { type: 'pong'; seq: number; client_time: number; server_time: number }
   | { type: 'error'; code: string; message: string; seq?: number }
   | { type: 'warning'; code: string; seq?: number }
@@ -172,7 +181,7 @@ export type ClientCommand =
   | { type: 'select_robot'; robot_id: string; scene: string; backend?: 'mujoco' | 'hardware' }
   | { type: 'set_armed'; armed: boolean }
   | { type: 'joint_targets'; targets: Record<string, number>; source?: InputSource }
-  | { type: 'cartesian_target'; frame: 'world'; position: Vec3; quaternion: QuatWXYZ | null; source?: InputSource; arm?: string }
+  | { type: 'cartesian_target'; frame: 'world'; position: Vec3; quaternion: QuatWXYZ | null; approach_pitch?: number; source?: InputSource; arm?: string }
   | { type: 'gripper'; opening: number; source?: InputSource; arm?: string }
   | { type: 'record_start'; task: string; notes: string; control_mode: string | null }
   | { type: 'record_stop'; outcome: Outcome }
@@ -182,6 +191,7 @@ export type ClientCommand =
   | { type: 'task_abort' }
   | { type: 'reset' }
   | { type: 'stop' }
+  | { type: 'take_control' }
 
 export interface RobotSummary {
   id: string

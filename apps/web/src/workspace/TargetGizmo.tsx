@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { TransformControls, Line } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
-import { useTeleop } from '../stores/teleop'
+import { hasControl, useTeleop } from '../stores/teleop'
 import { streamTarget } from './targetSender'
 import type { QuatWXYZ, Vec3 } from '../networking/protocol'
 import { IK_COLORS, ikColor } from './ikColor'
@@ -17,7 +17,7 @@ export function TargetGizmo({ arm, rotate }: { arm: string; rotate: boolean }) {
   const caps = useTeleop((s) => s.caps)
   const armCaps = caps?.arms.find((a) => a.id === arm)
   const targetVersion = useTeleop((s) => s.targetVersion)
-  const armed = useTeleop((s) => s.state?.armed ?? false)
+  const armed = useTeleop((s) => (s.state?.armed ?? false) && hasControl(s))
   const selected = useTeleop((s) => s.selectedArm === arm)
   const hasTarget = useTeleop((s) => arm in s.targets)
   const size = 0.08 * (caps?.workspace.max[0] ?? 0.5) // scale with robot reach
@@ -36,7 +36,8 @@ export function TargetGizmo({ arm, rotate }: { arm: string; rotate: boolean }) {
     if (!o) return
     const pos: Vec3 = [o.position.x, o.position.y, o.position.z]
     const quat: QuatWXYZ = [o.quaternion.w, o.quaternion.x, o.quaternion.y, o.quaternion.z]
-    useTeleop.getState().setTarget(arm, pos, quat, false)
+    const q = useTeleop.getState().moveTarget(arm, pos, quat, false)
+    if (q !== quat) o.quaternion.set(q[1], q[2], q[3], q[0]) // translate turned it with the base
     streamTarget('gizmo', arm)
   }
 

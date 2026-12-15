@@ -36,14 +36,14 @@ kbd { font: 10px var(--mono); border: 1px solid var(--line-2); border-radius: 2p
 .brand { font-weight: 600; color: var(--fg-strong); letter-spacing: 0.02em; }
 .sep { width: 1px; height: 16px; background: var(--line-2); }
 .metric { color: var(--fg-dim); }
-.pill { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-dim); }
+.pill { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--fg-dim); }
 .pill i { width: 6px; height: 6px; border-radius: 50%; background: var(--fg-dim); }
 .pill.open i { background: var(--ok); }
 .pill.connecting i { background: var(--warn); }
 .pill.closed i { background: var(--err); }
 .pill i.sim { background: var(--accent); }
 
-.btn { height: 24px; padding: 0 12px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 3px; cursor: pointer; }
+.btn { height: 24px; padding: 0 12px; background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 3px; cursor: pointer; white-space: nowrap; }
 .btn:hover:not(:disabled) { border-color: #555; }
 .btn:disabled { opacity: 0.4; cursor: default; }
 .btn.armed { border-color: var(--ok); color: var(--ok); }
@@ -169,3 +169,4 @@ select.outcome.success { color: var(--ok); } select.outcome.failure { color: var
 .cam figcaption { color: var(--fg-dim); font-size: 10px; padding-top: 2px; }
 
 .pill.hw { color: var(--warn); } .pill.hw i { background: var(--warn); }
+.pill.viewonly { color: var(--warn); } .pill.viewonly i { background: var(--warn); }

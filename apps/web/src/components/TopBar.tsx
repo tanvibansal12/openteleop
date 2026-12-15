@@ -1,4 +1,4 @@
-import { useTeleop } from '../stores/teleop'
+import { hasControl, useTeleop } from '../stores/teleop'
 import { snapTargetToEe } from '../controls/targetActions'
 
 export function TopBar() {
@@ -12,6 +12,8 @@ export function TopBar() {
   const send = useTeleop((s) => s.send)
   const rec = useTeleop((s) => s.state?.recording ?? null)
   const replay = useTeleop((s) => s.state?.playback ?? null)
+  const control = useTeleop(hasControl)
+  const owner = useTeleop((s) => s.state?.owner ?? null)
   return (
     <div className="topbar">
       <span className="brand">OpenTeleop</span>
@@ -31,16 +33,27 @@ export function TopBar() {
       {rec && <span className="pill rec"><i />REC {rec.duration.toFixed(0)} s</span>}
       {replay && <span className="pill replay"><i />REPLAY · {replay.mode}</span>}
       <span className="grow" />
-      <button
-        className={`btn ${armed ? 'armed' : ''}`}
-        disabled={status !== 'open' || replay !== null}
-        onClick={() => {
-          send({ type: 'set_armed', armed: !armed })
-          if (!armed) snapTargetToEe()
-        }}
-      >
-        {armed ? 'Armed' : 'Arm'}
-      </button>
+      {!control && (
+        <span className="pill viewonly" title="Only one window can drive the robot. Taking control stops the robot first.">
+          <i />view only · window {owner} has control
+        </span>
+      )}
+      {!control ? (
+        <button className="btn" disabled={status !== 'open'} onClick={() => send({ type: 'take_control' })}>
+          Take control
+        </button>
+      ) : (
+        <button
+          className={`btn ${armed ? 'armed' : ''}`}
+          disabled={status !== 'open' || replay !== null}
+          onClick={() => {
+            send({ type: 'set_armed', armed: !armed })
+            if (!armed) snapTargetToEe()
+          }}
+        >
+          {armed ? 'Armed' : 'Arm'}
+        </button>
+      )}
       <button className="btn" disabled={status !== 'open' || caps?.simulated === false} title={caps?.simulated === false ? 'Not available on hardware' : undefined} onClick={() => send({ type: 'reset' })}>Reset</button>
       <button className="btn stop" disabled={status !== 'open'} onClick={() => send({ type: 'stop' })} title="Space">STOP</button>
     </div>

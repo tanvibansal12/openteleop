@@ -3,7 +3,7 @@
 import mujoco
 import numpy as np
 import pytest
-from test_pick import _hold, _move
+from test_pick import _align_roll, _hold, _move
 
 from openteleop.robots.registry import ROBOTS
 from openteleop.runtime.runtime import Runtime
@@ -116,20 +116,29 @@ def _scripted(robot_id: str, task_id: str, seed: int | None) -> Runtime:
         (zx, zy), _ = rt.robot.place_zone
         dest = np.array([zx, zy, h + 0.003])
     up, seq = np.array([0.0, 0.0, 0.10]), [1]
+    # Position-only arms: the operator selects the "Top-down" pitch preset before grasping, and
+    # the IK holds it for the whole attempt. (A slanted grasp holds the cube tilted in the jaws, so
+    # it lands measurably off-centre on a stack.)
+    pitch = rt.robot.arms[0].top_down_pitch
     rt.gripper(1, 1.0)
-    _move(rt, seq, rt.adapter.get_state().ee_pos[0], c0 + up, quat, 1.5)
-    _move(rt, seq, c0 + up, c0, quat, 1.0)
+    _move(rt, seq, rt.adapter.get_state().ee_pos[0], c0 + up, quat, 1.5, pitch)
+    _align_roll(rt, seq, spec.object)
+    _move(rt, seq, c0 + up, c0, quat, 1.0, pitch)
     seq[0] += 1
     rt.gripper(seq[0], 0.0)
     _hold(rt, 0.8)
-    _move(rt, seq, c0, c0 + up, quat, 1.0)
-    _move(rt, seq, c0 + up, dest + up, quat, 1.5)
-    _move(rt, seq, dest + up, dest, quat, 1.0)
+    _move(rt, seq, c0, c0 + up, quat, 1.0, pitch)
+    # Place by where the cube is, not where the gripper frame is: the grasp holds the cube a few
+    # mm off the gripper frame, which an operator corrects for by eye.
+    held = rt.adapter.get_state().ee_pos[0] - d.xpos[obj]
+    dest = dest + np.array([held[0], held[1], 0.0])
+    _move(rt, seq, c0 + up, dest + up, quat, 1.5, pitch)
+    _move(rt, seq, dest + up, dest, quat, 1.0, pitch)
     _hold(rt, 0.4)
     seq[0] += 1
     rt.gripper(seq[0], 1.0)
     _hold(rt, 0.6)
-    _move(rt, seq, dest, dest + up, quat, 1.0)
+    _move(rt, seq, dest, dest + up, quat, 1.0, pitch)
     _hold(rt, 1.5)
     return rt
 
@@ -187,11 +196,12 @@ def test_container_checks_from_exact_fixtures() -> None:
     h = rt.robot.cube_half_size
     assert rt.robot.place_zone is not None
     (zx, zy), zh = rt.robot.place_zone
-    # Inside the box, on its floor -> success.
+    # Released above the rim, falls onto the box floor -> success. (Teleporting it onto the floor
+    # would not count: the cube was never lifted; see test_pushed_into_goal_without_lifting.)
     rt.start_task("place_in_box")
-    _set_cube(rt, "cube_0", [zx, zy, h])
-    _hold(rt, 1.0)
-    assert rt.task is not None and rt.task.status == "success"
+    _set_cube(rt, "cube_0", [zx, zy, container_height(rt.robot) + h + 0.005])
+    _hold(rt, 1.5)
+    assert rt.task is not None and rt.task.status == "success", rt.task.checks
     # Balanced on top of a wall: inside the footprint in x-y would be wrong to count -> not in box.
     rt.start_task("place_in_box")
     wall_top = container_height(rt.robot)

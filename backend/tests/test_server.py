@@ -25,8 +25,8 @@ def test_model_endpoints() -> None:
 def test_ws_control_roundtrip_and_stale_rejection() -> None:
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         welcome = _recv_until(ws, "welcome")
-        assert welcome["protocol"] == "0.5"
-        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.5"})
+        assert welcome["protocol"] == "0.6"
+        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.6"})
         ws.send_json({"type": "set_armed", "seq": 1, "armed": True})
         ws.send_json({"type": "joint_targets", "seq": 2, "targets": {"shoulder_pan": 0.3}})
         st = _recv_until(ws, "state")
@@ -217,3 +217,37 @@ def test_hardware_backend_is_gated(monkeypatch) -> None:  # type: ignore[no-unty
         assert _recv_until(ws, "error")["code"] == "not_on_hardware"
         ws.send_json({"type": "select_robot", "seq": 5, "robot_id": "so101", "scene": "cubes"})
         assert _recv_until(ws, "robot_loaded")["capabilities"]["simulated"] is True
+
+
+def test_second_window_is_rejected_until_it_takes_control() -> None:
+    """Two windows: the second is told it is not the owner; take_control hands over, stops the
+    robot (the new owner does not inherit the old owner's motion) and locks the first out."""
+    with TestClient(app) as c, c.websocket_connect("/ws") as a, c.websocket_connect("/ws") as b:
+        b_id = _recv_until(b, "welcome")["client_id"]
+        a.send_json({"type": "set_armed", "seq": 1, "armed": True})
+        st = _recv_until(a, "state")
+        while not st["armed"]:
+            st = _recv_until(a, "state")
+        b.send_json({"type": "set_armed", "seq": 1, "armed": True})
+        err = _recv_until(b, "error")
+        assert err["code"] == "not_owner" and "take control" in err["message"]
+
+        b.send_json({"type": "take_control", "seq": 2})
+        assert _recv_until(a, "control_changed")["owner"] == b_id
+        st = _recv_until(b, "state")
+        while st["owner"] != b_id:
+            st = _recv_until(b, "state")
+        assert st["armed"] is False  # handover disarms
+
+        b.send_json({"type": "set_armed", "seq": 3, "armed": True})
+        st = _recv_until(b, "state")
+        while not st["armed"]:
+            st = _recv_until(b, "state")
+        a.send_json({"type": "set_armed", "seq": 2, "armed": True})  # the old owner is now locked out
+        assert _recv_until(a, "error")["code"] == "not_owner"
+        a.send_json({"type": "stop", "seq": 3})  # ... but STOP works from any window
+        assert _recv_until(b, "error")["code"] == "stopped_by_observer"
+        st = _recv_until(b, "state")
+        while st["armed"]:
+            st = _recv_until(b, "state")
+        assert st["owner"] == b_id  # and does not take control

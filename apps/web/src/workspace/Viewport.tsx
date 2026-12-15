@@ -10,7 +10,7 @@ import { WorkspaceBox } from './WorkspaceBox'
 import { streamTarget } from './targetSender'
 import { EpisodePath } from './EpisodePath'
 import { ViewBasisTracker } from './viewBasis'
-import { useTeleop } from '../stores/teleop'
+import { hasControl, useTeleop } from '../stores/teleop'
 
 // MuJoCo convention: +Z up. Must be set before any camera/control is created.
 THREE.Object3D.DEFAULT_UP.set(0, 0, 1)
@@ -36,7 +36,7 @@ function useEeDrag() {
     (e: ThreeEvent<PointerEvent>, arm: string) => {
       const st = useTeleop.getState()
       const target = st.targets[arm]
-      if (!st.state?.armed || st.mode !== 'direct' || !target || e.button !== 0) return
+      if (!st.state?.armed || !hasControl(st) || st.mode !== 'direct' || !target || e.button !== 0) return
       e.stopPropagation()
       st.set({ selectedArm: arm })
       const n = new THREE.Vector3()
@@ -56,7 +56,7 @@ function useEeDrag() {
         const s = useTeleop.getState()
         const t = s.targets[arm]
         if (!t) return
-        s.setTarget(arm, [p.x, p.y, p.z], t.quat, true)
+        s.moveTarget(arm, [p.x, p.y, p.z], t.quat, true)
         streamTarget('ee_drag', arm)
       }
       const up = () => {

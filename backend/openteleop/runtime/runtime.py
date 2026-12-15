@@ -81,7 +81,10 @@ class Runtime:
         if n < 1 or abs(n * m.opt.timestep - self.control_dt) > 1e-9:
             raise ValueError(f"control_dt {self.control_dt} not a multiple of timestep {m.opt.timestep}")
         self.substeps = n
-        self.ik = {a.id: IkSolver(m, a.ee_site, a.joints) for a in robot.arms}
+        self.ik = {
+            a.id: IkSolver(m, a.ee_site, a.joints, hold_axis=a.approach_axis, locked=a.ik_locked_joints)
+            for a in robot.arms
+        }
         home_qpos = self.adapter.data.qpos.copy()
         home_qpos[self.adapter.arm_qadr] = np.array(robot.home)
         self.collision = CollisionChecker(
@@ -257,7 +260,10 @@ class Runtime:
         quat: list[float] | None,
         source: str | None = None,
         arm: str | None = None,
+        approach_pitch: float | None = None,
     ) -> IkReport:
+        """approach_pitch [rad] (position-only arms with an approach axis): gripper elevation,
+        -pi/2 = pointing straight down. None holds the current pitch."""
         self._require_armed()
         _, a = self._arm(arm)
         self.last_source = source or "cartesian"
@@ -268,7 +274,12 @@ class Runtime:
         sl = self.adapter.arm_slices[a.id]
         ik = self.ik[a.id]
         ik.set_context(self.adapter.data.qpos)
-        res = ik.solve(self.goal_q[sl], c.value, q_target)
+        hold = None
+        if approach_pitch is not None and a.approach_axis is not None and q_target is None:
+            if not np.isfinite(approach_pitch):
+                raise CommandRejected("non_finite", "approach_pitch is not finite")
+            hold = float(np.sin(np.clip(approach_pitch, -np.pi / 2, np.pi / 2)))
+        res = ik.solve(self.goal_q[sl], c.value, q_target, hold_value=hold)
         if res.status == "invalid":
             raise CommandRejected("ik_invalid", "IK rejected the target (non-finite or degenerate)")
         # Converged or best-effort (closest reachable) solution; unreachable is reported, never hidden.
@@ -432,7 +443,11 @@ class Runtime:
         r = self.robot
         m = self.adapter.model
         arms = []
+        kin = mujoco.MjData(m)  # fixed-base arms: the first joint's anchor/axis do not depend on q
+        mujoco.mj_kinematics(m, kin)
         for a, sid in zip(r.arms, self.adapter.site_ids):
+            j0 = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, a.joints[0])
+            vertical = abs(float(kin.xaxis[j0][2])) > 0.999
             arms.append(
                 {
                     "id": a.id,
@@ -445,6 +460,14 @@ class Runtime:
                     "gripper": None
                     if a.gripper is None
                     else {"joints": list(a.gripper.joints), "home": a.gripper_home},
+                    # World point on the vertical base (waist) axis, or None: the frontend turns
+                    # the target orientation with the arm's azimuth around it when translating.
+                    "yaw_pivot": [float(v) for v in kin.xanchor[j0]] if vertical else None,
+                    # Position-only arms: EE-site frame column along the gripper; its pitch is
+                    # commandable (cartesian_target.approach_pitch) and held by the IK.
+                    "approach_axis": a.approach_axis,
+                    "top_down_pitch": a.top_down_pitch,
+                    "ik_locked_joints": list(a.ik_locked_joints),
                 }
             )
         return {

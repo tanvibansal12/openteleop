@@ -76,3 +76,47 @@ def test_small_target_motion_gives_small_joint_motion() -> None:
         assert res.status == "converged"
         assert np.max(np.abs(res.q - q)) < 0.05
         q = res.q
+
+
+def _pitch(s: IkSolver, q: np.ndarray, axis: int) -> float:
+    s.fk(q)
+    return float(np.degrees(np.arcsin(s.data.site_xmat[s.site_id].reshape(3, 3)[2, axis])))
+
+
+def test_so101_drag_holds_gripper_pitch() -> None:
+    """Regression: a 10 cm drag in each direction used to tilt the SO-101 gripper 15-33 deg (the
+    minimum-norm step spreads translation over the wrist). The null-space task holds the pitch
+    without costing position accuracy."""
+    r = ROBOTS["so101"]
+    a = r.arms[0]
+    assert a.approach_axis is not None
+    s, m = _solver(r, a)
+    s = IkSolver(m, a.ee_site, a.joints, hold_axis=a.approach_axis, locked=a.ik_locked_joints)
+    q0 = np.array(a.home)
+    p0, _ = s.fk(q0)
+    pitch0 = _pitch(s, q0, a.approach_axis)
+    roll = a.joints.index("wrist_roll")
+    for d in ([0.1, 0, 0], [0, 0.1, 0], [0, -0.1, 0], [0, 0, -0.06]):
+        q = q0.copy()
+        for k in range(1, 51):
+            res = s.solve(q, p0 + np.array(d) * k / 50)
+            assert res.status == "converged", (d, k, res)
+            q = res.q
+        assert abs(_pitch(s, q, a.approach_axis) - pitch0) < 0.5, d
+        assert q[roll] == q0[roll], d  # locked: a drag never spins the wrist
+
+
+def test_commanded_pitch_is_reached_and_position_keeps_priority() -> None:
+    r = ROBOTS["so101"]
+    a = r.arms[0]
+    assert a.approach_axis is not None
+    s, _ = _solver(r, a)
+    s.hold_axis = a.approach_axis
+    q0 = np.array(a.home)
+    target = np.array([0.22, 0.03, 0.03])  # low, in front: a top-down grasp height
+    res = s.solve(q0, target, hold_value=float(np.sin(np.radians(-80.0))))
+    assert res.status == "converged" and res.position_error < 1e-3
+    assert abs(_pitch(s, res.q, a.approach_axis) + 80.0) < 0.5
+    # Unachievable pitch (straight up at that point): position still converges, pitch yields.
+    res = s.solve(q0, target, hold_value=1.0)
+    assert res.status == "converged" and res.position_error < 1e-3

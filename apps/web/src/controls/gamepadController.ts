@@ -105,7 +105,7 @@ export class GamepadController {
     const ee = eeOf(arm)
     if (!target || !ee) return
     const p = advanceTarget(target.pos, toWorld(out.velocity, this.basis), dt, ee.pos, this.teleop.cfg.maxLead)
-    s.setTarget(arm, p, target.quat, true)
+    s.moveTarget(arm, p, target.quat, true)
     streamTarget('gamepad', arm)
   }
 }

@@ -34,8 +34,13 @@ export function useBackend(): void {
       onMessage: (m) => {
         const s = useTeleop.getState()
         switch (m.type) {
+          case 'control_changed':
+            s.pushLog('warn', m.owner === s.clientId ? 'you have control (robot stopped for the handover)' : `client ${m.owner} took control; this window is now view-only`)
+            needTargetInit = true
+            break
           case 'welcome':
           case 'robot_loaded':
+            if (m.type === 'welcome') s.set({ clientId: m.client_id })
             s.set({ caps: m.capabilities, state: null, targets: {}, selectedArm: m.capabilities.arms[0]?.id ?? 'arm' })
             needTargetInit = true
             s.pushLog('info', `${m.type === 'welcome' ? 'session' : 'loaded'}: ${m.capabilities.display_name} / ${m.capabilities.scene}`)

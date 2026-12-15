@@ -22,6 +22,7 @@ Success when **all** of these hold continuously for 0.5 s:
 | `in_zone` | cube centre (x, y) inside the zone square |
 | `resting` | cube centre height within 3 mm of its half-size, and linear speed < 0.02 m/s |
 | `released` | no active contact between the cube and any robot geom |
+| `lifted` | at some point since the start, the cube's bottom was at least one cube width off the table. Pushing a cube into the zone does not count as picking it up (observed: a cube shoved in with a closed gripper, max lift 6.4 mm, was scored a success before this check). Also required for `place_in_box`. |
 
 Failure when: the 120 s time limit (sim time) elapses, or the operator aborts, resets, or switches
 robot. There is no other failure condition yet (e.g. knocking other cubes is allowed).
