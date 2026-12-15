@@ -52,6 +52,24 @@ robot's *measured* end-effector pose (not the last target, which the velocity-li
 have reached) and streaming stops. Resuming requires re-acquisition and re-anchors (no jump).
 Stopping the camera while engaged also holds. The server's own watchdog and STOP remain in force.
 
+## Both hands (multi-arm robots)
+
+On a robot with two or more arms (ALOHA), "Both hands (one per arm)" makes the operator's **left
+hand drive the first arm and the right hand the second**. MediaPipe detects up to two hands. Its
+handedness label is not used: it assumes a mirrored selfie image, and we feed raw camera frames.
+Instead `twoHands.ts`:
+* with no recent history, assigns by side: the operator's left hand appears on the left of the
+  mirrored view, which is at larger raw image x;
+* while both hands were seen in the last 0.3 s, keeps identities by the nearest previous palm
+  centre, so hands crossing the midline keep their arms (a mutation test confirms the test fails
+  without this);
+* re-sides a lone hand that appears more than 0.25 image heights from its last position.
+
+Each hand runs its own copy of the state machine above, so the clutch, pinch-to-grip, calibration
+and tracking-loss **hold are per hand**: losing one hand holds only its arm. Calibrate with both
+hands open and still. In single-hand mode the most confident detection drives the selected arm, as
+before.
+
 ## Verified vs not verified
 
 Verified:
@@ -70,5 +88,5 @@ Verified:
 
 **Not verified: tracking a real hand through a real webcam.** Thresholds (pinch 0.3/0.5, fist 0.6/0.75,
 jump 0.12, filter parameters, depth gain) are initial values reasoned from landmark geometry, not
-tuned on real users. Expect to adjust them after first use. Bimanual tracking and finger
-retargeting are not implemented.
+tuned on real users. Expect to adjust them after first use. Two-hand mode has only been tested
+with synthetic landmarks, not two real hands. Finger retargeting is not implemented.

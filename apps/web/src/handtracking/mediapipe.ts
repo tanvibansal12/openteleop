@@ -11,7 +11,7 @@ export async function createHandLandmarker(): Promise<{ landmarker: HandLandmark
     HandLandmarker.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: '/models/hand_landmarker.task', delegate },
       runningMode: 'VIDEO',
-      numHands: 1,
+      numHands: 2, // both-hands mode; single-hand mode uses the most confident detection
       minHandDetectionConfidence: 0.6,
       minHandPresenceConfidence: 0.6,
       minTrackingConfidence: 0.6,

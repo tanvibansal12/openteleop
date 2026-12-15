@@ -2,7 +2,7 @@
 // only touched from effects and event handlers; render reads an immutable 10 Hz snapshot.
 import { useEffect, useRef, useState } from 'react'
 import { useTeleop } from '../stores/teleop'
-import { WebcamController, type WebcamStats } from './webcamController'
+import { WebcamController, type DriveId, type WebcamStats } from './webcamController'
 import { HAND_CONNECTIONS } from './mediapipe'
 import type { HandStatus } from './handTeleop'
 
@@ -17,11 +17,13 @@ const STATUS_TEXT: Record<HandStatus, string> = {
   lost: 'tracking lost — robot holding',
 }
 const STATUS_COLOR: Partial<Record<HandStatus, string>> = { engaged: '#57ab5a', clutched: '#e0a33a', lost: '#ff5a4f', calibrating: '#539bf5' }
+// Hand outline colour in both-hands mode (matches the per-arm episode path colours).
+const DRIVE_COLOR: Record<DriveId, string | null> = { single: null, left: '#b083f0', right: '#39c5cf' }
 
 interface Snapshot {
   stats: WebcamStats
-  status: HandStatus
   calibrated: boolean
+  bimanual: boolean
 }
 
 function drawOverlay(cv: HTMLCanvasElement, v: HTMLVideoElement, ctl: WebcamController): void {
@@ -36,15 +38,16 @@ function drawOverlay(cv: HTMLCanvasElement, v: HTMLVideoElement, ctl: WebcamCont
   g.setTransform(-1, 0, 0, 1, w, 0) // mirrored, like a selfie view
   g.clearRect(0, 0, w, h)
   if (v.readyState >= 2) g.drawImage(v, 0, 0, w, h)
-  const lm = ctl.stats.landmarks
-  if (!lm) return
-  g.strokeStyle = STATUS_COLOR[ctl.stats.out?.status ?? 'no_hand'] ?? '#bbbbbb'
   g.lineWidth = 2 * devicePixelRatio
-  for (const { start, end } of HAND_CONNECTIONS) {
-    g.beginPath()
-    g.moveTo(lm[start].x * w, lm[start].y * h)
-    g.lineTo(lm[end].x * w, lm[end].y * h)
-    g.stroke()
+  for (const { landmarks: lm, drive } of ctl.stats.hands) {
+    const status = drive ? ctl.stats.drives[drive]?.out?.status : undefined
+    g.strokeStyle = drive === null ? '#555555' : (DRIVE_COLOR[drive] ?? STATUS_COLOR[status ?? 'no_hand'] ?? '#bbbbbb')
+    for (const { start, end } of HAND_CONNECTIONS) {
+      g.beginPath()
+      g.moveTo(lm[start].x * w, lm[start].y * h)
+      g.lineTo(lm[end].x * w, lm[end].y * h)
+      g.stroke()
+    }
   }
 }
 
@@ -58,6 +61,9 @@ export function WebcamPanel() {
 
   // UI-owned settings, synced into the controller.
   const [enabled, setEnabled] = useState(false)
+  const multiArm = (caps?.arms.length ?? 1) > 1
+  const [bothHands, setBothHands] = useState(false)
+  const bimanual = multiArm && bothHands
   const [depthEnabled, setDepthEnabled] = useState(true)
   const [scaleByRobot, setScaleByRobot] = useState<Record<string, number>>({})
   const robotId = caps?.robot_id ?? ''
@@ -67,7 +73,7 @@ export function WebcamPanel() {
     const c = new WebcamController()
     ctl.current = c
     let last = 0
-    const publish = () => setSnap({ stats: { ...c.stats }, status: c.stats.out?.status ?? c.teleop.status, calibrated: c.teleop.calibration !== null })
+    const publish = () => setSnap({ stats: { ...c.stats }, calibrated: c.calibrated(), bimanual: c.isBimanual() })
     c.onUpdate = () => {
       if (canvas.current && video.current) drawOverlay(canvas.current, video.current, c)
       const now = performance.now()
@@ -87,13 +93,14 @@ export function WebcamPanel() {
     const c = ctl.current
     if (!c) return
     c.enabled = enabled
-    c.teleop.cfg.depthEnabled = depthEnabled
-    c.teleop.cfg.scale = scale
-  }, [enabled, depthEnabled, scale]) // runs after the mount effect above (declaration order)
+    c.configure({ depthEnabled, scale })
+    c.setBimanual(bimanual)
+  }, [enabled, depthEnabled, scale, bimanual]) // runs after the mount effect above (declaration order)
 
   const st = snap?.stats
-  const status = snap?.status ?? 'uncalibrated'
   const running = st?.running ?? false
+  const driveIds: DriveId[] = snap?.bimanual ? ['left', 'right'] : ['single']
+  const statusOf = (id: DriveId): HandStatus => st?.drives[id]?.out?.status ?? (st?.drives[id]?.calibrated ? 'no_hand' : 'uncalibrated')
   return (
     <section className="panel">
       <header>
@@ -112,9 +119,24 @@ export function WebcamPanel() {
         {!running && <div className="webcam-off">{st?.loading ? 'loading hand model…' : 'camera off'}</div>}
       </div>
       {st?.error && <div className="hint warn">{st.error}</div>}
-      <div className="kv"><span>status</span><span className="mono" style={{ color: STATUS_COLOR[status] }}>{STATUS_TEXT[status]}</span></div>
+      {multiArm && (
+        <label className="check" title="Left hand drives the left arm, right hand the right arm (as seen in the mirrored view)">
+          <input type="checkbox" checked={bothHands} onChange={(e) => setBothHands(e.target.checked)} /> Both hands (one per arm)
+        </label>
+      )}
+      {driveIds.map((id) => {
+        const status = statusOf(id)
+        const fixedArm = id === 'left' ? caps?.arms[0]?.id : id === 'right' ? caps?.arms[1]?.id : undefined
+        const label = id === 'single' ? 'status' : `${id} hand → ${st?.drives[id]?.arm ?? fixedArm ?? '—'}`
+        return (
+          <div className="kv" key={id}>
+            <span style={{ color: DRIVE_COLOR[id] ?? undefined }}>{label}</span>
+            <span className="mono" style={{ color: STATUS_COLOR[status] }}>{STATUS_TEXT[status]}</span>
+          </div>
+        )
+      })}
       <div className="btn-row" style={{ margin: '4px 0' }}>
-        <button className="btn-xs" disabled={!running} onClick={() => ctl.current?.teleop.startCalibration()}>
+        <button className="btn-xs" disabled={!running} onClick={() => ctl.current?.startCalibration()}>
           {snap?.calibrated ? 'Recalibrate' : 'Calibrate'}
         </button>
         <label className="check" style={{ marginLeft: 8 }}>
@@ -138,12 +160,17 @@ export function WebcamPanel() {
       </label>
       <div className="kv mono dim">
         <span>{(st?.fps ?? 0).toFixed(0)} fps · {(st?.inferMs ?? 0).toFixed(1)} ms · {st?.delegate ?? '—'}</span>
-        <span>conf {(st?.score ?? 0).toFixed(2)} · pinch {st?.out?.pinch?.toFixed(2) ?? '—'}</span>
+        <span>
+          {driveIds
+            .map((id) => `${id === 'single' ? '' : id[0].toUpperCase() + ' '}conf ${(st?.drives[id]?.score ?? 0).toFixed(2)} · pinch ${st?.drives[id]?.out?.pinch?.toFixed(2) ?? '—'}`)
+            .join(' | ')}
+        </span>
       </div>
       <div className="hint">
         Open hand: robot follows, relative to where you engaged. Fist: clutch — robot holds while you reposition.
         Pinch thumb + index: close gripper; release: open. Losing the hand stops the robot. Left/right and up/down
         follow the 3D view; depth uses apparent hand size and is not metric.
+        {multiArm && ' Both hands: each hand has its own clutch, grip and stop; calibrate with both hands open and still.'}
       </div>
       <div className="hint">Video is processed locally in this tab; only target poses are sent to the backend.</div>
     </section>
