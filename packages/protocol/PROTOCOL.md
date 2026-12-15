@@ -3,7 +3,7 @@
 v0.5 (additive): `task_start.seed`, `state.task.seed`; new tasks `place_in_box` and `stack_blue_on_red`.
 
 v0.4 (breaking): multi-arm. `cartesian_target` and `gripper` take optional `arm` (default: first
-arm); `state.ee` is a list `[{arm,pos,quat}]`, `state.ik` a map `{arm: report}`,
+arm); `state.ee` is a list `[{arm,pos,quat}]`, `state.ik` a map `{arm: report}` (each report includes `collision`: null, or the refused contact),
 `state.gripper.cmd/goal` lists per arm; capabilities list `arms[]` (`id, joints, home, ik_mode,
 ee_site, ee_body, gripper`) instead of top-level `ik_mode/ee_site/ee_body/gripper`; `state.task`
 adds `arms_contacted` and an optional `checks.all_arms`.
@@ -58,7 +58,7 @@ disconnect).
 | `recording_started` | `episode_id` |
 | `episode_saved` | `episode` (summary) |
 | `warning` | `code`, `seq` |
-| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `hardware_disabled`, `hardware_unsupported`, `hardware_error`, `not_on_hardware`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active` |
+| `error` | `code`, `message`, `seq?` — codes: `invalid_message`, `stale_command`, `rate_limited`, `not_owner`, `not_armed`, `unknown_joint`, `unknown_robot`, `unknown_scene`, `no_gripper`, `unknown_arm`, `non_finite`, `ik_invalid`, `protocol_mismatch`, `watchdog`, `already_recording`, `not_recording`, `recording_active`, `playback_active`, `not_playing`, `unknown_episode`, `episode_incompatible`, `seek_unsupported`, `save_failed`, `hardware_disabled`, `hardware_unsupported`, `hardware_error`, `not_on_hardware`, `unknown_task`, `task_unavailable`, `busy`, `no_task`, `task_active`, `collision` |
 
 `last_cmd_seq` is the seq of the last motion command applied by the runtime for the current
 controlling client; the frontend uses it to measure command→state latency.

@@ -55,6 +55,7 @@ export interface IkInfo {
   iterations: number
   at_joint_limit: boolean
   workspace_clamped: boolean
+  collision: string | null // set when the move was refused (goal unchanged)
   target_pos: Vec3
   target_quat: QuatWXYZ | null
 }

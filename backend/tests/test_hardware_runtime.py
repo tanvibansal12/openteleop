@@ -116,7 +116,9 @@ def test_sim_only_features_are_refused(hw: tuple[Runtime, FakeSO101Follower, Clo
 def test_stop_holds_measured_and_switch_disconnects(hw: tuple[Runtime, FakeSO101Follower, Clock]) -> None:
     rt, fake, clock = hw
     rt.set_armed(True)
-    rt.joint_targets(1, {"elbow_flex": math.radians(80.0)})
+    rt.joint_targets(
+        1, {"shoulder_pan": math.radians(-45.0)}
+    )  # (elbow to 80 deg here would put the jaw ~12 mm into the floor)
     _ticks(rt, clock, 20)
     rt.stop()
     held = rt.adapter.get_state().q.copy()
@@ -145,3 +147,20 @@ def test_fake_follower_applies_lerobot_clamp() -> None:
     assert f.get_observation()["shoulder_pan.pos"] == pytest.approx(5.0)
     with pytest.raises(RuntimeError):
         FakeSO101Follower(clock=clock).connect(calibrate=True)  # never runs interactive calibration
+
+
+def test_collision_checks_protect_the_hardware_path(hw: tuple[Runtime, FakeSO101Follower, Clock]) -> None:
+    """The twin mirrors the measured arm, so colliding commands are refused before reaching the bus."""
+    rt, fake, clock = hw
+    rt.set_armed(True)
+    _ticks(rt, clock, 5)
+    sent_before = len(fake.actions)
+    goal_before = rt.goal_q.copy()
+    with pytest.raises(CommandRejected) as e:  # every joint at its upper limit: lower arm into the shoulder
+        rt.joint_targets(1, {n: hi for n, hi in zip(rt.robot.arm_joints, rt.adapter.upper)})
+    assert e.value.code == "collision"
+    assert np.array_equal(rt.goal_q, goal_before)
+    _ticks(rt, clock, 50)
+    held = np.radians([START_DEG[m] for m in So101LerobotAdapter.MOTORS])
+    assert np.allclose(rt.adapter.get_state().q, held, atol=1e-6)  # the arm did not move
+    assert len(fake.actions) > sent_before  # (setpoints keep streaming: holding position, not silence)

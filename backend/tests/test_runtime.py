@@ -1,3 +1,5 @@
+import itertools
+
 import numpy as np
 import pytest
 
@@ -52,9 +54,22 @@ def test_joint_targets_clamped_to_limits(rt: Runtime) -> None:
 
 def test_velocity_limit_respected_per_tick(rt: Runtime) -> None:
     rt.set_armed(True)
-    rt.joint_targets(1, {n: hi for n, hi in zip(rt.robot.arm_joints, rt.adapter.upper)})
+    # A large step on every joint (0.5 rad from home), kept collision-free. Every-joint-at-upper-limit
+    # used to be the goal here, but on SO-101 and ALOHA that pose is a self-collision (see below).
+    home = np.array(rt.robot.home)
+    q = rt.adapter.data.qpos.copy()
+    goal = None
+    for signs in itertools.product((1.0, -1.0), repeat=len(home)):  # deterministic search
+        cand = np.clip(home + 0.5 * np.array(signs), rt.adapter.lower, rt.adapter.upper)
+        q[rt.adapter.arm_qadr] = cand
+        if not rt.collision.check(q):
+            goal = cand
+            break
+    assert goal is not None, "precondition: a collision-free +/-0.5 rad goal exists"
+    rt.joint_targets(1, dict(zip(rt.robot.arm_joints, goal.tolist())))
     prev = rt.cmd_q.copy()
     rt.tick()
+    assert np.max(np.abs(goal - prev)) > 10 * rt.control_dt * rt.vmax.max()  # a genuinely large step
     assert np.all(np.abs(rt.cmd_q - prev) <= rt.vmax * rt.control_dt + 1e-12)
 
 
@@ -101,3 +116,16 @@ def test_rearm_does_not_resume_old_goal(rt: Runtime) -> None:
     rt.set_armed(False)
     rt.set_armed(True)
     assert np.allclose(rt.goal_q, rt.adapter.get_state().q)
+
+
+@pytest.mark.parametrize("robot_id", ["so101", "aloha"])
+def test_self_colliding_pose_is_refused(robot_id: str) -> None:
+    """Every joint at its upper limit puts SO-101's lower arm ~27 mm into the shoulder and ALOHA's
+    wrist ~66 mm into its base: the command must be refused and the goal left unchanged."""
+    rt = Runtime(robot_id, "cubes")
+    rt.set_armed(True)
+    before = rt.goal_q.copy()
+    with pytest.raises(CommandRejected) as e:
+        rt.joint_targets(1, {n: hi for n, hi in zip(rt.robot.arm_joints, rt.adapter.upper)})
+    assert e.value.code == "collision" and "self" in str(e.value)
+    assert np.array_equal(rt.goal_q, before)

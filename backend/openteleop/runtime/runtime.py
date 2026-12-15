@@ -22,7 +22,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from openteleop.adapters.base import RobotAdapter
-from openteleop.adapters.mujoco_sim import MujocoAdapter
+from openteleop.adapters.mujoco_sim import MujocoAdapter, subtree_bodies
+from openteleop.kinematics.collision import Collision, CollisionChecker
 from openteleop.kinematics.ik import IkResult, IkSolver
 from openteleop.recording.episode import Episode
 from openteleop.recording.playback import Playback, PlaybackMode
@@ -32,6 +33,7 @@ from openteleop.safety.limits import CommandRejected, clamp_to_limits, clamp_to_
 from openteleop.tasks.tasks import TASKS, TaskMonitor
 
 GRIPPER_MAX_RATE = 2.0  # [1/s] normalised opening per second
+COLLISION_PATH_STEP = 0.05  # [rad|m] max joint change between collision-checked path samples
 
 
 @dataclass
@@ -41,6 +43,7 @@ class IkReport:
     target_pos: NDArray[np.float64]
     target_quat: NDArray[np.float64] | None
     workspace_clamped: bool
+    collision: Collision | None = None  # set when the move was refused (goal left unchanged)
 
 
 class Runtime:
@@ -79,6 +82,15 @@ class Runtime:
             raise ValueError(f"control_dt {self.control_dt} not a multiple of timestep {m.opt.timestep}")
         self.substeps = n
         self.ik = {a.id: IkSolver(m, a.ee_site, a.joints) for a in robot.arms}
+        home_qpos = self.adapter.data.qpos.copy()
+        home_qpos[self.adapter.arm_qadr] = np.array(robot.home)
+        self.collision = CollisionChecker(
+            m,
+            robot_bodies=set().union(*self.adapter.arm_bodies.values()),
+            ee_subtrees=[subtree_bodies(m, int(m.site_bodyid[s])) for s in self.adapter.site_ids],
+            object_bodies=set(self.adapter.object_ids),
+            home_qpos=home_qpos,
+        )
         self.vmax = np.array(robot.max_joint_velocity)
         self.ws_lo = np.array(robot.workspace_min)
         self.ws_hi = np.array(robot.workspace_max)
@@ -197,6 +209,22 @@ class Runtime:
         if self.hw is not None:
             self.hw.stop()
 
+    def _motion_collision(self, goal: NDArray[np.float64]) -> Collision | None:
+        """Collision along the straight joint-space path from the commanded setpoint to `goal`
+        (sampled every COLLISION_PATH_STEP). A move is refused only if it makes things worse than
+        where the robot is commanded now, so an arm already in contact can always back out."""
+        q_full = self.adapter.data.qpos.copy()
+        start = self.cmd_q.copy()
+        q_full[self.adapter.arm_qadr] = start
+        allowed = self.collision.excess(q_full) + 1e-4
+        n = max(1, int(np.ceil(float(np.max(np.abs(goal - start))) / COLLISION_PATH_STEP)))
+        for k in range(1, n + 1):
+            q_full[self.adapter.arm_qadr] = start + (goal - start) * (k / n)
+            if self.collision.excess(q_full) > allowed:
+                hits = self.collision.check(q_full)
+                return hits[0] if hits else None
+        return None
+
     def joint_targets(self, seq: int, targets: dict[str, float], source: str | None = None) -> bool:
         self._require_armed()
         self.last_source = source or "joint"
@@ -208,6 +236,9 @@ class Runtime:
             if name in targets:
                 q[i] = targets[name]
         c = clamp_to_limits(q, self.adapter.lower, self.adapter.upper)
+        hit = self._motion_collision(c.value)
+        if hit is not None:
+            raise CommandRejected("collision", f"move refused: {hit.describe()}")
         self.goal_q = c.value
         self.last_cmd_seq = seq
         return c.clamped
@@ -241,9 +272,13 @@ class Runtime:
         if res.status == "invalid":
             raise CommandRejected("ik_invalid", "IK rejected the target (non-finite or degenerate)")
         # Converged or best-effort (closest reachable) solution; unreachable is reported, never hidden.
-        self.goal_q[sl] = clamp_to_limits(res.q, self.adapter.lower[sl], self.adapter.upper[sl]).value
+        goal = self.goal_q.copy()
+        goal[sl] = clamp_to_limits(res.q, self.adapter.lower[sl], self.adapter.upper[sl]).value
+        hit = self._motion_collision(goal)
+        if hit is None:
+            self.goal_q = goal  # a colliding solution is reported and not applied
         self.last_cmd_seq = seq
-        self.last_ik[a.id] = IkReport(seq, res, c.value, q_target, c.clamped)
+        self.last_ik[a.id] = IkReport(seq, res, c.value, q_target, c.clamped, hit)
         return self.last_ik[a.id]
 
     def gripper(self, seq: int, opening: float, source: str | None = None, arm: str | None = None) -> None:
@@ -470,6 +505,7 @@ class Runtime:
                 "iterations": r.iterations,
                 "at_joint_limit": r.at_joint_limit,
                 "workspace_clamped": rep_.workspace_clamped,
+                "collision": None if rep_.collision is None else rep_.collision.describe(),
                 "target_pos": rep_.target_pos.tolist(),
                 "target_quat": None if rep_.target_quat is None else rep_.target_quat.tolist(),
             }

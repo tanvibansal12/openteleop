@@ -68,7 +68,17 @@ export const useTeleop = create<TeleopState>((set, get) => ({
   trajectory: null,
   send: () => null,
   set: (p) => set(p),
-  pushLog: (level, text) => set({ log: [...get().log.slice(-199), { t: Date.now(), level, text }] }),
+  pushLog: (level, text) => {
+    // Collapse bursts of the same message (e.g. a slider dragged into a refused collision).
+    const log = get().log
+    const last = log[log.length - 1]
+    if (last && last.level === level && (last.text === text || last.text.startsWith(text + ' ×'))) {
+      const n = last.text === text ? 2 : Number(last.text.slice(text.length + 2)) + 1
+      set({ log: [...log.slice(0, -1), { t: Date.now(), level, text: `${text} ×${n}` }] })
+      return
+    }
+    set({ log: [...log.slice(-199), { t: Date.now(), level, text }] })
+  },
   addRtt: (ms) => set({ rttMs: ewma(get().rttMs, ms) }),
   addCmdLatency: (ms) => set({ cmdLatencyMs: ewma(get().cmdLatencyMs, ms) }),
   setTarget: (arm, pos, quat, programmatic) =>
