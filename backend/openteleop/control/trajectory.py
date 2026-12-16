@@ -14,14 +14,24 @@ Planning (no robot motion, safe to run off the control loop on private solver co
   * A waypoint may command the gripper on arrival; the run then waits `dwell_s` (default: the time
     the gripper needs to travel fully at its rate limit).
 
+Several arms (bimanual robots) are planned one by one as above, each checked against the others
+held still, then merged onto one timeline (all arms start together; an arm that finishes early holds
+its last setpoint). The merged path is collision-checked again between every pair of consecutive
+merged samples: the per-arm checks never saw the arms moving *together*, and arm-vs-arm contact is
+only decided there. Each arm is piecewise-linear in its own sample times, so the merged path is
+piecewise-linear on the union of those times, and checking consecutive merged samples (subdivided in
+joint space) checks exactly what executes. Per-arm checks are conservative (they may refuse a path
+that only works because the other arm moves away first); they never accept an unsafe one.
+
 Execution: `TrajectoryRun.advance()` is called by Runtime.tick() and sets the joint goal by linear
-interpolation of the validated path at the run's time, and the gripper goal at event times.
+interpolation of the validated path at the run's time, and the gripper goals at event times.
 It is cancelled by STOP, disarming, any manual motion command, a reset or robot switch, and a
 control handover; the reason is reported.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -52,14 +62,38 @@ class Waypoint:
 
 
 @dataclass
-class Plan:
+class ArmPlan:
+    """One arm's validated path (the other arms held at their goal)."""
+
     arm: str
     arm_index: int
+    arm_slice: slice
     t: NDArray[np.float64]  # sample times [s], t[0] = 0
     q: NDArray[np.float64]  # (n, n_robot_joints) goal at each sample
-    ee: NDArray[np.float64]  # (n, 3) end-effector positions (for display / tests)
+    ee: NDArray[np.float64]  # (n, 3) end-effector positions
     events: list[tuple[float, float]]  # (time, gripper opening) for this arm
     arrivals: list[float]  # arrival time at each waypoint
+
+    @property
+    def duration(self) -> float:
+        return float(self.t[-1])
+
+    def q_at(self, t: NDArray[np.float64]) -> NDArray[np.float64]:
+        """This arm's joints at times t (linear between samples, held after the end)."""
+        qa = self.q[:, self.arm_slice]
+        return np.stack([np.interp(t, self.t, qa[:, j]) for j in range(qa.shape[1])], axis=1)
+
+
+@dataclass
+class Plan:
+    """All arms on one timeline: what TrajectoryRun executes."""
+
+    arms: list[str]
+    t: NDArray[np.float64]  # sample times [s], t[0] = 0
+    q: NDArray[np.float64]  # (n, n_robot_joints) goal at each sample
+    ee: NDArray[np.float64]  # (n, n_arms, 3) end-effector positions (for display / tests)
+    events: list[tuple[float, int, float]]  # (time, arm index, gripper opening), time-ordered
+    arrivals: dict[str, list[float]]  # per arm: arrival time at each waypoint
 
     @property
     def duration(self) -> float:
@@ -87,7 +121,8 @@ class TrajectoryRun:
             s = (self.t - p.t[k]) / max(p.t[k + 1] - p.t[k], 1e-12)
             goal_q[:] = p.q[k] + (p.q[k + 1] - p.q[k]) * s
         while self._next_event < len(p.events) and p.events[self._next_event][0] <= self.t + 1e-9:
-            gripper_goal[p.arm_index] = p.events[self._next_event][1]
+            _, arm_index, opening = p.events[self._next_event]
+            gripper_goal[arm_index] = opening
             self._next_event += 1
         if self.t >= p.duration - 1e-9:
             self.status = "done"
@@ -97,19 +132,19 @@ class TrajectoryRun:
             self.status = "cancelled"
             self.reason = reason
 
-    def waypoint_index(self) -> int:
-        """Number of waypoints reached so far."""
-        return int(sum(1 for a in self.plan.arrivals if a <= self.t + 1e-9))
+    def reached(self) -> dict[str, int]:
+        """Per arm: number of waypoints reached so far."""
+        return {a: int(sum(1 for x in arr if x <= self.t + 1e-9)) for a, arr in self.plan.arrivals.items()}
 
     def status_dict(self) -> dict[str, object]:
         return {
-            "arm": self.plan.arm,
+            "arms": list(self.plan.arms),
             "status": self.status,
             "reason": self.reason,
             "t": self.t,
             "duration": self.plan.duration,
-            "reached": self.waypoint_index(),
-            "waypoints": len(self.plan.arrivals),
+            "reached": self.reached(),
+            "waypoints": {a: len(arr) for a, arr in self.plan.arrivals.items()},
         }
 
 
@@ -150,8 +185,8 @@ def plan_trajectory(
     speed: float,
     gripper_rate: float,
     collision_step: float,
-) -> Plan:
-    """Validate and time a waypoint trajectory. Raises CommandRejected (nothing moves) if any
+) -> ArmPlan:
+    """Validate and time one arm's waypoint trajectory. Raises CommandRejected (nothing moves) if any
     part is invalid, unreachable or colliding. `ik` and `collision` must be private copies."""
     if not 1 <= len(waypoints) <= MAX_WAYPOINTS:
         raise CommandRejected("trajectory_invalid", f"1..{MAX_WAYPOINTS} waypoints required")
@@ -232,4 +267,43 @@ def plan_trajectory(
             quat_prev = quat_goal
         if pitch_goal is not None:
             pitch_prev = pitch_goal
-    return Plan(arm, arm_index, np.array(ts), np.array(qs), np.array(ees), events, arrivals)
+    return ArmPlan(arm, arm_index, arm_slice, np.array(ts), np.array(qs), np.array(ees), events, arrivals)
+
+
+def merge_plans(
+    plans: list[ArmPlan],
+    *,
+    collision: CollisionChecker,
+    qpos_full: NDArray[np.float64],
+    arm_qadr: NDArray[np.int_],
+    collision_step: float,
+) -> Plan:
+    """Put per-arm plans on one timeline and check the arms moving together (see module doc)."""
+    if not plans:
+        raise CommandRejected("trajectory_invalid", "no arm has waypoints")
+    t = np.unique(np.concatenate([p.t for p in plans]))
+    q = np.repeat(plans[0].q[:1], len(t), axis=0)  # all plans start from the same goal
+    for p in plans:
+        q[:, p.arm_slice] = p.q_at(t)
+    if len(plans) > 1:
+        full = qpos_full.copy()
+        full[arm_qadr] = q[0]
+        allowed = collision.excess(full) + 1e-4  # as for live commands: never worse than now
+        for k in range(1, len(t)):
+            m_steps = max(1, int(np.ceil(float(np.max(np.abs(q[k] - q[k - 1]))) / collision_step)))
+            for j in range(1, m_steps + 1):
+                full[arm_qadr] = q[k - 1] + (q[k] - q[k - 1]) * (j / m_steps)
+                if collision.excess(full) > allowed:
+                    hits = collision.check(full)
+                    what = hits[0].describe() if hits else "collision"
+                    raise CommandRejected(
+                        "trajectory_collision", f"the arms' paths collide when run together at {t[k]:.2f} s: {what}"
+                    )
+    ee = np.stack([np.stack([np.interp(t, p.t, p.ee[:, c]) for c in range(3)], axis=1) for p in plans], axis=1)
+    events = sorted(((et, p.arm_index, op) for p in plans for et, op in p.events), key=lambda e: e[0])
+    return Plan([p.arm for p in plans], t, q, ee, events, {p.arm: list(p.arrivals) for p in plans})
+
+
+def plan_paths(planners: Sequence[Callable[[], ArmPlan]], merge: Callable[[list[ArmPlan]], Plan]) -> Plan:
+    """Plan every arm (each on its private solver copies), then merge and check them together."""
+    return merge([plan() for plan in planners])

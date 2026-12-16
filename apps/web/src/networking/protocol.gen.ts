@@ -2,7 +2,7 @@
 // (client -> server) and backend/openteleop/api/messages.py (server -> client). Do not edit;
 // run `backend/.venv/bin/python -m openteleop.api.codegen` after changing those models.
 
-export const PROTOCOL_VERSION = '0.7'
+export const PROTOCOL_VERSION = '0.8'
 
 export interface ArmCaps {
   id: string
@@ -405,14 +405,19 @@ export interface TrajectoryCancel {
   type: 'trajectory_cancel'
 }
 
-/** Validate the whole path, then follow it (see control/trajectory.py). */
+/** One arm's waypoints. */
+export interface TrajectoryPathMsg {
+  /** maxLength 32 */
+  arm?: string | null
+  waypoints: TrajectoryWaypointMsg[]
+}
+
+/** Validate the whole path of every listed arm (together), then follow it (see control/trajectory.py). */
 export interface TrajectoryRunMsg {
   /** minimum 0 */
   seq: number
   type: 'trajectory_run'
-  /** maxLength 32 */
-  arm?: string | null
-  waypoints: TrajectoryWaypointMsg[]
+  paths: TrajectoryPathMsg[]
   /**
    * maximum 0.3
    * exclusiveMinimum 0.0
@@ -421,13 +426,15 @@ export interface TrajectoryRunMsg {
 }
 
 export interface TrajectoryStatus {
-  arm: string
+  arms: string[]
   status: 'running' | 'done' | 'cancelled'
   reason: string | null
   t: number
   duration: number
-  reached: number
-  waypoints: number
+  /** Per arm: waypoints reached so far. */
+  reached: Record<string, number>
+  /** Per arm: waypoints in the run. */
+  waypoints: Record<string, number>
 }
 
 export interface TrajectoryWaypointMsg {

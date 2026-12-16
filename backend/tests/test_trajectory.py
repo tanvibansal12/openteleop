@@ -62,7 +62,7 @@ def test_timing_respects_speed_and_joint_velocity_limits() -> None:
     plan = rt.plan_trajectory(None, [_wp(rt, p0 + [0.0, 0.25, -0.1]), _wp(rt, p0 + [0.1, -0.1, 0.0])], speed)
     dt = np.diff(plan.t)
     move = dt > 0
-    cart = np.linalg.norm(np.diff(plan.ee, axis=0), axis=1)[move] / dt[move]
+    cart = np.linalg.norm(np.diff(plan.ee[:, 0], axis=0), axis=1)[move] / dt[move]
     joint = (np.abs(np.diff(plan.q, axis=0))[move] / dt[move, None]).max(axis=0)
     assert cart.max() <= speed * (1 + 1e-9)
     assert np.all(joint <= VEL_MARGIN * rt.vmax * (1 + 1e-9))
@@ -151,14 +151,19 @@ def test_trajectory_over_websocket() -> None:
             st = _recv_until(ws, "state")
         p = st["ee"][0]["pos"]
         wp = {"position": [p[0], p[1] + 0.05, p[2]], "approach_pitch": -1.2}
-        ws.send_json({"type": "trajectory_run", "seq": 2, "waypoints": [wp], "speed": 0.1})
+        ws.send_json({"type": "trajectory_run", "seq": 2, "paths": [{"waypoints": [wp]}], "speed": 0.1})
         acc = _recv_until(ws, "trajectory_accepted")
         assert acc["seq"] == 2 and acc["duration"] > 0
         st = _recv_until(ws, "state")
         while st["trajectory"] is None or st["trajectory"]["status"] == "running":
             st = _recv_until(ws, "state")
-        assert st["trajectory"]["status"] == "done" and st["trajectory"]["reached"] == 1
+        assert st["trajectory"]["status"] == "done" and st["trajectory"]["reached"] == {"arm": 1}
         ws.send_json(
-            {"type": "trajectory_run", "seq": 3, "waypoints": [{"position": [0.44, 0.44, 0.44]}], "speed": 0.1}
+            {
+                "type": "trajectory_run",
+                "seq": 3,
+                "paths": [{"waypoints": [{"position": [0.44, 0.44, 0.44]}]}],
+                "speed": 0.1,
+            }
         )
         assert _recv_until(ws, "error")["code"] == "trajectory_unreachable"

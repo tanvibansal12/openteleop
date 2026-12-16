@@ -71,7 +71,9 @@ Open http://127.0.0.1:5173.
 4. **Waypoint trajectory** mode: the target becomes a cursor that does not move the robot. Place
    it (drag, gizmo, keys), press `P` to drop a waypoint, set *open*/*close* per waypoint, pick a
    speed and **Run**. The whole path is checked first (reachability + collisions); if any part
-   fails, nothing moves and the panel says where. STOP or any manual input cancels a run.
+   fails, nothing moves and the panel says where. STOP or any manual input cancels a run. On
+   ALOHA, give each arm its own waypoints (arm tabs): Run moves both together, and the two paths
+   are checked against each other while both move.
 5. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
 6. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an
    episode to plot it and draw its end-effector path; **▶ state** / **▶ cmd** replay it;

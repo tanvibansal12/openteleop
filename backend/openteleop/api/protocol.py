@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-PROTOCOL_VERSION = "0.7"
+PROTOCOL_VERSION = "0.8"
 
 
 class _Msg(BaseModel):
@@ -146,12 +146,19 @@ class TrajectoryWaypointMsg(BaseModel):
         return v
 
 
-class TrajectoryRunMsg(_Msg):
-    """Validate the whole path, then follow it (see control/trajectory.py)."""
+class TrajectoryPathMsg(BaseModel):
+    """One arm's waypoints."""
 
-    type: Literal["trajectory_run"]
+    model_config = ConfigDict(extra="forbid")
     arm: str | None = Field(default=None, max_length=32)
     waypoints: Annotated[list[TrajectoryWaypointMsg], Field(min_length=1, max_length=50)]
+
+
+class TrajectoryRunMsg(_Msg):
+    """Validate the whole path of every listed arm (together), then follow it (see control/trajectory.py)."""
+
+    type: Literal["trajectory_run"]
+    paths: Annotated[list[TrajectoryPathMsg], Field(min_length=1, max_length=4)]
     speed: float = Field(gt=0.0, le=0.3, allow_inf_nan=False)  # [m/s] end-effector speed
 
 

@@ -249,18 +249,24 @@ class Hub:
                 )
             plan: Plan | None = None
             if isinstance(msg, TrajectoryRunMsg):
-                wps = [
-                    Waypoint(
-                        np.asarray(w.position, float),
-                        None if w.quaternion is None else np.asarray(w.quaternion, float),
-                        w.approach_pitch,
-                        w.gripper,
-                        w.dwell_s,
+                paths = [
+                    (
+                        path.arm,
+                        [
+                            Waypoint(
+                                np.asarray(w.position, float),
+                                None if w.quaternion is None else np.asarray(w.quaternion, float),
+                                w.approach_pitch,
+                                w.gripper,
+                                w.dwell_s,
+                            )
+                            for w in path.waypoints
+                        ],
                     )
-                    for w in msg.waypoints
+                    for path in msg.paths
                 ]
                 async with self.lock:
-                    planner = self.rt.trajectory_planner(msg.arm, wps, msg.speed)
+                    planner = self.rt.trajectory_planner(paths, msg.speed)
                 # Validation (IK + collision along the whole path) off the control loop.
                 plan = await asyncio.to_thread(planner)
             episode: Episode | None = None
