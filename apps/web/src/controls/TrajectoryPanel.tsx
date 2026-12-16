@@ -7,6 +7,7 @@ import { trajectoryCommand } from './trajectoryCommand'
 import { fmtMm } from './format'
 import { useSelectedArm } from './arms'
 import { ArmTabs } from './ArmTabs'
+import { WaypointLists } from './WaypointLists'
 
 export function TrajectoryPanel() {
   const { arm } = useSelectedArm()
@@ -109,6 +110,7 @@ export function TrajectoryPanel() {
           </span>
         </div>
       )}
+      <WaypointLists disabled={running} />
       <div className="hint">The robot leaves from where it is now, moves in straight lines through the waypoints and stops at the last. STOP, any manual command, disarming or a reset cancel it.</div>
     </section>
   )

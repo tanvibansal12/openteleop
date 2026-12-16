@@ -73,7 +73,9 @@ Open http://127.0.0.1:5173.
    speed and **Run**. The whole path is checked first (reachability + collisions); if any part
    fails, nothing moves and the panel says where. STOP or any manual input cancels a run. On
    ALOHA, give each arm its own waypoints (arm tabs): Run moves both together, and the two paths
-   are checked against each other while both move.
+   are checked against each other while both move. *Saved lists* keeps named waypoint lists in
+   this browser (per robot) and downloads / loads them as JSON; a loaded list is checked like any
+   other when you Run it, and a list made for another robot is refused.
 5. Switch robots in the left sidebar. **Reset** restores the deterministic initial scene.
 6. Bottom panel: **Record**, do the task, stop with Success / Failure / Unlabeled. Click an
    episode to plot it and draw its end-effector path; **▶ state** / **▶ cmd** replay it;

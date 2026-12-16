@@ -74,12 +74,17 @@ const lastLocked: Record<string, { v: number; t: number }> = {}
 
 let nextWaypointId = 1
 
+/** Fresh id for a waypoint draft (React key; never sent). */
+export function newWaypointId(): number {
+  return nextWaypointId++
+}
+
 /** Append the selected arm's cursor (its current target) as a waypoint. */
 export function addWaypointFromCursor(): void {
   const s = useTeleop.getState()
   const arm = s.selectedArm
   const t = s.targets[arm]
   if (!t) return
-  const wp: WaypointDraft = { id: nextWaypointId++, arm, pos: [...t.pos], quat: [...t.quat], gripper: 'none', ...(t.pitch !== undefined ? { pitch: t.pitch } : {}) }
+  const wp: WaypointDraft = { id: newWaypointId(), arm, pos: [...t.pos], quat: [...t.quat], gripper: 'none', ...(t.pitch !== undefined ? { pitch: t.pitch } : {}) }
   s.set({ waypoints: [...s.waypoints, wp], trajError: null })
 }

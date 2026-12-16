@@ -118,6 +118,12 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   each safe alone but collide together are rejected with nothing moving (mutation-checked: without
   the merged check that test fails), invalid path sets); browser on ALOHA: both arms moved together
   (1.9 s), the centre-meeting pair was rejected (left finger <-> right finger at 4.96 s).*
+- ✅ Saved waypoint lists: named saves per robot in the browser, JSON download / upload
+  (`openteleop.waypoints/1`, parsed strictly; positions are robot-specific, so a list for another
+  robot is refused). *`waypointFile.test.ts` (13: exact round trip, every rejection, quaternion
+  normalisation, per-robot storage, corrupt storage); browser on ALOHA: save → clear → load
+  restored 3 two-arm waypoints, gripper actions and speed exactly, and ran; an SO-101 file was
+  refused with the current list kept.*
 
 ## M6 — Data infrastructure ✅
 
