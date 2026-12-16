@@ -165,13 +165,13 @@ class TaskState(_Model):
 
 
 class TrajectoryStatus(_Model):
-    arm: str
+    arms: list[str]
     status: Literal["running", "done", "cancelled"]
     reason: str | None
     t: float
     duration: float
-    reached: int
-    waypoints: int
+    reached: dict[str, int] = Field(description="Per arm: waypoints reached so far.")
+    waypoints: dict[str, int] = Field(description="Per arm: waypoints in the run.")
 
 
 class StateMsg(_Model):

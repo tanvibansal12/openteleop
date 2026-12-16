@@ -112,6 +112,12 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
   joint-velocity bounds with zero setpoint lag, unreachable / collision / out-of-workspace
   rejections leave the goal untouched, cancellation, stale plans); browser: 8-waypoint pick and
   place scored success (lifted 81 mm), an unreachable waypoint was rejected with nothing moving.*
+- ✅ Multi-arm trajectories (ALOHA): one path per arm on one timeline, the merged motion
+  collision-checked with both arms moving. *`test_bimanual_trajectory.py` (both arms move
+  simultaneously and reach their waypoints, an early-finishing arm holds exactly, paths that are
+  each safe alone but collide together are rejected with nothing moving (mutation-checked: without
+  the merged check that test fails), invalid path sets); browser on ALOHA: both arms moved together
+  (1.9 s), the centre-meeting pair was rejected (left finger <-> right finger at 4.96 s).*
 
 ## M6 — Data infrastructure ✅
 

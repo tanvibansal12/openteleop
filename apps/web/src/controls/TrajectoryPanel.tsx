@@ -20,6 +20,9 @@ export function TrajectoryPanel() {
   if (!arm) return null
   const wps = all.filter((w) => w.arm === arm.id)
   const running = run?.status === 'running'
+  // Run sends every arm's waypoints at once (bimanual: both arms move together, checked together).
+  const runArms = new Set(all.map((w) => w.arm)).size
+  const total = (d: Record<string, number>) => Object.values(d).reduce((x, y) => x + y, 0)
   const update = (id: number, patch: Partial<WaypointDraft>) => set({ waypoints: all.map((w) => (w.id === id ? { ...w, ...patch } : w)), trajError: null })
   const move = (id: number, d: -1 | 1) => {
     const i = all.findIndex((w) => w.id === id)
@@ -52,7 +55,7 @@ export function TrajectoryPanel() {
           <thead><tr><th>#</th><th>x</th><th>y</th><th>z mm</th><th>gripper</th><th /></tr></thead>
           <tbody>
             {wps.map((w, i) => (
-              <tr key={w.id} className={run && run.arm === arm.id && i < run.reached ? 'dim' : undefined}>
+              <tr key={w.id} className={run && i < (run.reached[arm.id] ?? 0) ? 'dim' : undefined}>
                 <td>{i + 1}</td>
                 <td>{fmtMm(w.pos[0])}</td>
                 <td>{fmtMm(w.pos[1])}</td>
@@ -85,12 +88,13 @@ export function TrajectoryPanel() {
         {running ? (
           <button className="btn stop" onClick={() => send({ type: 'trajectory_cancel' })}>Cancel</button>
         ) : (
-          <button className="btn" disabled={!armed || wps.length === 0} title={armed ? 'Check the whole path, then follow it' : 'Arm the robot first'} onClick={() => {
+          <button className="btn" disabled={!armed || all.length === 0} title={armed ? (runArms > 1 ? 'Check every arm\'s path, together, then follow them at the same time' : 'Check the whole path, then follow it') : 'Arm the robot first'} onClick={() => {
             // Read the store at click time: a waypoint added since the last render must not be dropped.
             const cur = useTeleop.getState()
-            send(trajectoryCommand(cur.waypoints, arm.id, arm.ik_mode === 'pose', cur.trajSpeed))
+            const arms = (cur.caps?.arms ?? []).map((a) => ({ id: a.id, poseIk: a.ik_mode === 'pose' }))
+            send(trajectoryCommand(cur.waypoints, arms, cur.trajSpeed))
           }}>
-            Run ({wps.length})
+            {runArms > 1 ? `Run ${runArms} arms (${all.length})` : `Run (${all.length})`}
           </button>
         )}
       </div>
@@ -99,9 +103,9 @@ export function TrajectoryPanel() {
         <div className="kv">
           <span>status</span>
           <span className="mono">
-            {run.status === 'running' && `running ${run.t.toFixed(1)} / ${run.duration.toFixed(1)} s · reached ${run.reached}/${run.waypoints}`}
-            {run.status === 'done' && `done (${run.waypoints} waypoints, ${run.duration.toFixed(1)} s)`}
-            {run.status === 'cancelled' && `cancelled: ${run.reason ?? ''} · reached ${run.reached}/${run.waypoints}`}
+            {run.status === 'running' && `running ${run.t.toFixed(1)} / ${run.duration.toFixed(1)} s · reached ${total(run.reached)}/${total(run.waypoints)}`}
+            {run.status === 'done' && `done (${total(run.waypoints)} waypoints, ${run.duration.toFixed(1)} s)`}
+            {run.status === 'cancelled' && `cancelled: ${run.reason ?? ''} · reached ${total(run.reached)}/${total(run.waypoints)}`}
           </span>
         </div>
       )}

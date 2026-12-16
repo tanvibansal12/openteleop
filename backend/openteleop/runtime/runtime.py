@@ -25,7 +25,7 @@ from numpy.typing import NDArray
 
 from openteleop.adapters.base import RobotAdapter
 from openteleop.adapters.mujoco_sim import MujocoAdapter, subtree_bodies
-from openteleop.control.trajectory import Plan, TrajectoryRun, Waypoint, plan_trajectory
+from openteleop.control.trajectory import Plan, TrajectoryRun, Waypoint, merge_plans, plan_paths, plan_trajectory
 from openteleop.kinematics.collision import Collision, CollisionChecker
 from openteleop.kinematics.ik import IkResult, IkSolver
 from openteleop.recording.episode import Episode
@@ -328,40 +328,62 @@ class Runtime:
             if self.recorder is not None:
                 self.recorder.event("trajectory_cancelled", {"reason": reason}, sim_time=self.adapter.data.time)
 
-    def trajectory_planner(self, arm: str | None, waypoints: list[Waypoint], speed: float) -> Callable[[], Plan]:
+    def trajectory_planner(self, paths: list[tuple[str | None, list[Waypoint]]], speed: float) -> Callable[[], Plan]:
         """Snapshot everything a plan needs (call under the runtime lock) and return a function that
-        validates and times the trajectory from the current commanded pose. The function touches no
-        live state (private IK / collision copies), so it can run on a worker thread."""
+        validates and times the trajectory from the current commanded pose: one waypoint list per
+        arm, all arms starting together. The function touches no live state (private IK / collision
+        copies), so it can run on a worker thread."""
         self._require_armed()
         self._require_sim("trajectories")
-        i, a = self._arm(arm)
+        if not 1 <= len(paths) <= len(self.robot.arms):
+            raise CommandRejected("trajectory_invalid", f"1..{len(self.robot.arms)} arm paths required")
+        resolved = [(self._arm(arm), wps) for arm, wps in paths]
+        ids = [a.id for (_, a), _ in resolved]
+        if len(set(ids)) != len(ids):
+            raise CommandRejected("trajectory_invalid", "each arm may have only one path")
         m = self.adapter.model
-        return functools.partial(
-            plan_trajectory,
-            arm=a.id,
-            arm_index=i,
-            ik=IkSolver(m, a.ee_site, a.joints, hold_axis=a.approach_axis, locked=a.ik_locked_joints),
+        qpos, qadr, goal = self.adapter.data.qpos.copy(), self.adapter.arm_qadr.copy(), self.goal_q.copy()
+        planners = [
+            functools.partial(
+                plan_trajectory,
+                arm=a.id,
+                arm_index=i,
+                ik=IkSolver(m, a.ee_site, a.joints, hold_axis=a.approach_axis, locked=a.ik_locked_joints),
+                collision=self._new_collision_checker(),
+                qpos_full=qpos,
+                arm_qadr=qadr,
+                arm_slice=self.adapter.arm_slices[a.id],
+                goal_q=goal,
+                lower=self.adapter.lower.copy(),
+                upper=self.adapter.upper.copy(),
+                vmax=self.vmax.copy(),
+                ws_lo=self.ws_lo.copy(),
+                ws_hi=self.ws_hi.copy(),
+                pose_ik=a.ik_mode == "pose",
+                pitch_axis=a.approach_axis,
+                waypoints=list(wps),
+                speed=speed,
+                gripper_rate=GRIPPER_MAX_RATE,
+                collision_step=COLLISION_PATH_STEP,
+            )
+            for (i, a), wps in resolved
+        ]
+        merge = functools.partial(
+            merge_plans,
             collision=self._new_collision_checker(),
-            qpos_full=self.adapter.data.qpos.copy(),
-            arm_qadr=self.adapter.arm_qadr.copy(),
-            arm_slice=self.adapter.arm_slices[a.id],
-            goal_q=self.goal_q.copy(),
-            lower=self.adapter.lower.copy(),
-            upper=self.adapter.upper.copy(),
-            vmax=self.vmax.copy(),
-            ws_lo=self.ws_lo.copy(),
-            ws_hi=self.ws_hi.copy(),
-            pose_ik=a.ik_mode == "pose",
-            pitch_axis=a.approach_axis,
-            waypoints=list(waypoints),
-            speed=speed,
-            gripper_rate=GRIPPER_MAX_RATE,
+            qpos_full=qpos,
+            arm_qadr=qadr,
             collision_step=COLLISION_PATH_STEP,
         )
+        return functools.partial(plan_paths, planners, merge)
+
+    def plan_paths(self, paths: list[tuple[str | None, list[Waypoint]]], speed: float) -> Plan:
+        """Validate and time a trajectory for one or more arms (no motion). Raises CommandRejected."""
+        return self.trajectory_planner(paths, speed)()
 
     def plan_trajectory(self, arm: str | None, waypoints: list[Waypoint], speed: float) -> Plan:
-        """Validate and time a trajectory (no motion). Raises CommandRejected if invalid."""
-        return self.trajectory_planner(arm, waypoints, speed)()
+        """Single-arm convenience for plan_paths."""
+        return self.plan_paths([(arm, waypoints)], speed)
 
     def run_trajectory(self, seq: int, plan: Plan) -> None:
         """Start executing a validated plan. Rejected if the robot's goal changed since planning."""
@@ -375,7 +397,11 @@ class Runtime:
         self.last_source = "trajectory"
         self.last_cmd_seq = seq
         if self.recorder is not None:
-            self.recorder.event("trajectory_start", {"waypoints": len(plan.arrivals)}, sim_time=self.adapter.data.time)
+            self.recorder.event(
+                "trajectory_start",
+                {"waypoints": {a: len(w) for a, w in plan.arrivals.items()}},
+                sim_time=self.adapter.data.time,
+            )
 
     def cancel_trajectory(self) -> None:
         if self.trajectory is None or self.trajectory.status != "running":

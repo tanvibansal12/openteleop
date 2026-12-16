@@ -20,8 +20,8 @@ export function TrajectoryPath() {
       {arms.map((arm) => {
         const wps = waypoints.filter((w) => w.arm === arm)
         const start = ee?.find((e) => e.arm === arm)?.pos
-        const pts: Vec3[] = [...(start && !(run?.status === 'running' && run.arm === arm) ? [start] : []), ...wps.map((w) => w.pos)]
-        const reached = run && run.arm === arm ? run.reached : 0
+        const pts: Vec3[] = [...(start && !(run?.status === 'running' && run.arms.includes(arm)) ? [start] : []), ...wps.map((w) => w.pos)]
+        const reached = run?.reached[arm] ?? 0
         return (
           <group key={arm}>
             {pts.length > 1 && <Line points={pts} color="#f0c674" lineWidth={1.5} dashed dashSize={0.01} gapSize={0.006} />}

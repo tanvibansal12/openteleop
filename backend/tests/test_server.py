@@ -25,8 +25,8 @@ def test_model_endpoints() -> None:
 def test_ws_control_roundtrip_and_stale_rejection() -> None:
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         welcome = _recv_until(ws, "welcome")
-        assert welcome["protocol"] == "0.7"
-        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.7"})
+        assert welcome["protocol"] == "0.8"
+        ws.send_json({"type": "hello", "seq": 0, "protocol": "0.8"})
         ws.send_json({"type": "set_armed", "seq": 1, "armed": True})
         ws.send_json({"type": "joint_targets", "seq": 2, "targets": {"shoulder_pan": 0.3}})
         st = _recv_until(ws, "state")

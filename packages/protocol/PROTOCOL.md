@@ -1,10 +1,14 @@
-# OpenTeleop WebSocket protocol — v0.7
+# OpenTeleop WebSocket protocol — v0.8
 
 **Source of truth:** the pydantic models in `backend/openteleop/api/protocol.py` (client → server,
 validated on receipt) and `backend/openteleop/api/messages.py` (server → client, validated against
 every message the server sends during the test suite). The frontend's TypeScript types are
 generated from both (`apps/web/src/networking/protocol.gen.ts`). This document explains the
 semantics; where it and the models disagree on a field, the models are right.
+
+v0.8 (**breaking**, trajectories only): `trajectory_run` takes `paths[1..4]` (one waypoint list
+per arm, all arms start together and are checked together) instead of `arm` + `waypoints`;
+`state.trajectory` has `arms[]` and per-arm `reached{arm: n}` / `waypoints{arm: n}`.
 
 v0.7 (additive): `trajectory_run` / `trajectory_cancel`, the `trajectory_accepted` reply and
 `state.trajectory`; error codes `trajectory_invalid`, `trajectory_unreachable`,
@@ -49,7 +53,7 @@ lower values are rejected with `stale_command`). Unknown fields are rejected.
 | `gripper` | `opening ∈ [0,1]`, `source?`, `arm?` | 0 = closed |
 | `reset` | — | deterministic initial state |
 | `stop` | — | disarm + hold measured configuration (or exit replay); accepted from **any** window |
-| `trajectory_run` | `waypoints[1..50]` (`position[3]`, `quaternion[4]?`, `approach_pitch?`, `gripper?` 0..1 on arrival, `dwell_s?` 0..10), `speed` (m/s, ≤ 0.3), `arm?` | the whole straight-line path from the current commanded pose is checked first (IK every 5 mm / 3°, collision between samples); any failure rejects it and nothing moves. Then the robot follows exactly that joint path, never faster than `speed` or 80 % of a joint's velocity limit. Cancelled by `stop`, disarming, any manual motion command, a reset or robot switch. Simulation only. |
+| `trajectory_run` | `paths[1..4]`, each `{arm?, waypoints[1..50]}` (`position[3]`, `quaternion[4]?`, `approach_pitch?`, `gripper?` 0..1 on arrival, `dwell_s?` 0..10), one per arm; `speed` (m/s, ≤ 0.3) | every arm's path is planned, then all arms are put on one timeline (they start together; one that finishes early holds) and the combined motion is collision-checked again, so arm-vs-arm contact is checked with both arms moving. The whole straight-line path from the current commanded pose is checked first (IK every 5 mm / 3°, collision between samples); any failure rejects it and nothing moves. Then the robot follows exactly that joint path, never faster than `speed` or 80 % of a joint's velocity limit. Cancelled by `stop`, disarming, any manual motion command, a reset or robot switch. Simulation only. |
 | `trajectory_cancel` | — | cancel a running trajectory (the robot holds where it is) |
 | `take_control` | — | become the controlling window; if another window had control the robot is stopped (disarmed, holding) first |
 | `record_start` | `task`, `notes`, `control_mode?` | starts an episode |
@@ -72,7 +76,7 @@ rejected with `not_owner`, except `stop`.
 |---|---|
 | `welcome` | `protocol`, `client_id`, `capabilities` |
 | `robot_loaded` | `capabilities` |
-| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `task{task_id,title,description,status,end_reason,elapsed,time_limit,checks{…},dwell,dwell_required,episode_id,arms_contacted,seed,max_lift}\|null`, `trajectory{arm,status: running\|done\|cancelled,reason,t,duration,reached,waypoints}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
+| `state` (30 Hz) | `seq`, `server_time` (ms epoch), `sim_time` (s), `rtf`, `robot_id`, `armed`, `owner`, `last_cmd_seq`, `q`, `qd`, `q_cmd`, `q_goal`, `gripper{q,cmd,goal}`, `ee{pos,quat}`, `ik`, `contacts`, `control_overruns`, `recording{episode_id,duration}\|null`, `playback{episode_id,mode,t,duration,index,paused,done,max_q_divergence,max_object_divergence}\|null`, `task{task_id,title,description,status,end_reason,elapsed,time_limit,checks{…},dwell,dwell_required,episode_id,arms_contacted,seed,max_lift}\|null`, `trajectory{arms[],status: running\|done\|cancelled,reason,t,duration,reached{arm: n},waypoints{arm: n}}\|null`, `bodies` (flat `nbody × [px,py,pz,qw,qx,qy,qz]`) |
 | `pong` | `seq`, `client_time`, `server_time` |
 | `reset_done` | `seq` |
 | `recording_started` | `episode_id` |
