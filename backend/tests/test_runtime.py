@@ -129,3 +129,17 @@ def test_self_colliding_pose_is_refused(robot_id: str) -> None:
         rt.joint_targets(1, {n: hi for n, hi in zip(rt.robot.arm_joints, rt.adapter.upper)})
     assert e.value.code == "collision" and "self" in str(e.value)
     assert np.array_equal(rt.goal_q, before)
+
+
+def test_camera_names_are_plain_identifiers() -> None:
+    """Camera names become dataset keys (observation.images.<name>): no '/' from mount prefixes."""
+    import re
+
+    from openteleop.simulation.scene import build_scene
+
+    for r in ROBOTS.values():
+        m = build_scene(r, "empty").model
+        names = {m.camera(i).name for i in range(m.ncam)}
+        for c in r.cameras:
+            assert c in names, f"{r.id}: camera {c} not in the scene"
+            assert re.fullmatch(r"[A-Za-z0-9_]+", c), f"{r.id}: camera name {c!r}"

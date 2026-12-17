@@ -127,7 +127,7 @@ def test_task_flow_over_api(tmp_path, monkeypatch) -> None:  # type: ignore[no-u
     monkeypatch.setattr(server, "DATA_DIR", tmp_path)
     with TestClient(app) as c, c.websocket_connect("/ws") as ws:
         tasks = c.get("/api/tasks").json()
-        assert tasks[0]["id"] == "pick_place_red" and set(tasks[0]["robots"]) == {"so101", "franka_panda"}
+        assert tasks[0]["id"] == "pick_place_red" and set(tasks[0]["robots"]) == {"so101", "franka_panda", "yam"}
         ws.send_json({"type": "task_start", "seq": 1, "task_id": "pick_place_red"})
         loaded = _recv_until(ws, "robot_loaded")
         assert loaded["capabilities"]["scene"] == "pick_place"

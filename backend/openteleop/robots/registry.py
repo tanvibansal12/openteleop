@@ -62,6 +62,23 @@ class CameraSpec:
 
 
 @dataclass(frozen=True)
+class Mount:
+    """One copy of `RobotSpec.mjcf` placed in the world (for robots composed from one arm file).
+
+    Every name in the copy gets `prefix` (e.g. "left/joint1"), as in Menagerie's own bimanual
+    models. `body` is the copy's root body; `pos` / `quat` (w, x, y, z) place it in the world.
+    """
+
+    prefix: str
+    body: str
+    pos: tuple[float, float, float]
+    quat: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
+    # (name in the arm file, name in the scene) for cameras: camera names become dataset keys
+    # (observation.images.<name>), so they stay plain identifiers instead of "left/wrist_cam".
+    cameras: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True)
 class ArmSpec:
     """One kinematic chain with its own end effector, IK problem and (optional) gripper."""
 
@@ -98,6 +115,8 @@ class RobotSpec:
     control_modes: tuple[ControlMode, ...]
     topology: Literal["single_arm", "bimanual", "dexterous"] = "single_arm"
     backends: tuple[str, ...] = ("mujoco",)
+    # Empty: `mjcf` is the whole robot. Otherwise the scene holds one prefixed copy per mount.
+    mounts: tuple[Mount, ...] = ()
     sensors: tuple[str, ...] = ("joint_position", "joint_velocity")
     extra_sites: tuple[SiteSpec, ...] = ()
     extra_cameras: tuple[CameraSpec, ...] = ()
@@ -289,7 +308,99 @@ ALOHA = RobotSpec(
     ),
 )
 
-ROBOTS: dict[str, RobotSpec] = {r.id: r for r in (SO101, FRANKA, ALOHA)}
+YAM_MJCF = VENDOR / "i2rt_yam" / "yam_linear_4310.xml"
+YAM_SOURCE = "google-deepmind/mujoco_menagerie i2rt_yam (yam_linear_4310: YAM / YAM Pro, linear_4310 gripper)"
+YAM_NOTES = (
+    ("Simulation only: no YAM hardware adapter yet. Joint order and signs against the real arm are unverified."),
+    (
+        "Menagerie's model applies the arm's gravity compensation itself (body gravcomp), matching "
+        "I2RT's controller; nothing is added on top."
+    ),
+    (
+        "Measured: the 109 g wrist camera is the one uncompensated body, so the arm holds home "
+        "2.8 mm low (0.27 deg at joint2). Whether the real controller compensates it is unknown."
+    ),
+)
+
+
+def _yam_arm(arm_id: str, prefix: str = "") -> ArmSpec:
+    joints = tuple(f"{prefix}joint{i}" for i in range(1, 7))
+    return ArmSpec(
+        id=arm_id,
+        joints=joints,
+        actuators=joints,  # Menagerie names each position actuator after its joint
+        # Measured: top-down grasp frame 12 cm above (0.30, 0) m from the base, fingers along
+        # the base's x axis; joint4 is the closest to a limit (0.37 rad).
+        home=(0.0, 1.675, 1.425, -1.32, 0.0, 0.0),
+        # Conservative teleop caps (not DM4340 / DM4310 datasheet maxima).
+        max_joint_velocity=(1.5, 1.5, 1.5, 2.0, 2.0, 2.5),
+        ee_site=f"{prefix}grasp_site",  # between the finger pads; z axis points out of the gripper
+        ik_mode="pose",
+        root_body=f"{prefix}arm",
+        # Finger slide in metres: open 47.5 mm per finger; closed is 5 mm past contact, which
+        # Menagerie provides so the 50 N-per-pad force limit can squeeze a grasped object.
+        gripper=GripperSpec(
+            actuator=f"{prefix}gripper",
+            ctrl_closed=-0.005,
+            ctrl_open=0.0475,
+            joints=(f"{prefix}left_finger", f"{prefix}right_finger"),
+        ),
+        gripper_home=1.0,
+    )
+
+
+YAM = RobotSpec(
+    id="yam",
+    display_name="I2RT YAM",
+    description="I2RT YAM: 6-DoF arm (Damiao motors) with the linear_4310 parallel gripper and a wrist D405.",
+    mjcf=YAM_MJCF,
+    source=YAM_SOURCE,
+    license="MIT",
+    arms=(_yam_arm("arm"),),
+    control_modes=("direct", "joint", "cartesian"),
+    # Measured: top-down grasps at cube height solve (floor-free) out to ~0.5 m from the base.
+    workspace_min=(-0.55, -0.55, 0.0),
+    workspace_max=(0.55, 0.55, 0.6),
+    object_region=((0.22, 0.34), (-0.12, 0.12)),
+    cube_half_size=0.02,
+    place_zone=((0.30, 0.24), 0.05),
+    extra_cameras=(CameraSpec(name="front", pos=(0.95, 0.0, 0.5), lookat=(0.3, 0.0, 0.05), fovy=50.0),),
+    cameras=("front", "wrist_cam"),  # wrist_cam: Menagerie's D405 on I2RT's bracket
+    notes=YAM_NOTES,
+)
+
+# Two YAMs side by side, both facing +x (the operator stands behind them, so "left" is +y).
+# The 0.6 m spacing is our choice, not an I2RT station dimension.
+YAM_PAIR_HALF_SPACING = 0.30
+
+YAM_BIMANUAL = RobotSpec(
+    id="yam_bimanual",
+    display_name="I2RT YAM pair (bimanual)",
+    description="Two I2RT YAM arms side by side, 0.6 m apart, linear_4310 grippers and wrist D405s.",
+    mjcf=YAM_MJCF,
+    source=YAM_SOURCE,
+    license="MIT",
+    mounts=(
+        Mount("left/", "arm", (0.0, YAM_PAIR_HALF_SPACING, 0.0), cameras=(("left/wrist_cam", "wrist_cam_left"),)),
+        Mount("right/", "arm", (0.0, -YAM_PAIR_HALF_SPACING, 0.0), cameras=(("right/wrist_cam", "wrist_cam_right"),)),
+    ),
+    arms=(_yam_arm("left", "left/"), _yam_arm("right", "right/")),
+    control_modes=("direct", "joint", "cartesian"),
+    topology="bimanual",
+    workspace_min=(-0.5, -0.85, 0.0),
+    workspace_max=(0.6, 0.85, 0.6),
+    # Cube in front of the left arm, zone in front of the right, so placing needs a handover (as
+    # on ALOHA). Measured top-down at cube height: left reaches 36/36 region points and 0/9 zone
+    # points; right reaches 9/9 zone points and 1/36 region points (the corner nearest it).
+    object_region=((0.20, 0.34), (0.17, 0.33)),
+    cube_half_size=0.02,
+    place_zone=((0.28, -0.22), 0.05),
+    extra_cameras=(CameraSpec(name="front", pos=(1.1, 0.0, 0.65), lookat=(0.3, 0.0, 0.05), fovy=55.0),),
+    cameras=("front", "wrist_cam_left", "wrist_cam_right"),
+    notes=YAM_NOTES,
+)
+
+ROBOTS: dict[str, RobotSpec] = {r.id: r for r in (SO101, FRANKA, ALOHA, YAM, YAM_BIMANUAL)}
 
 
 def get_robot(robot_id: str) -> RobotSpec:

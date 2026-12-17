@@ -55,7 +55,7 @@ def _align_roll(rt: Runtime, seq: list[int], body: str) -> None:
         _hold(rt, 0.6)
 
 
-@pytest.mark.parametrize("robot_id", ["so101", "franka_panda"])
+@pytest.mark.parametrize("robot_id", ["so101", "franka_panda", "yam"])
 def test_pick_lift_and_carry_cube(robot_id: str) -> None:
     rt = Runtime(robot_id, "cubes")
     rt.set_armed(True)

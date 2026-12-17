@@ -66,6 +66,34 @@ def _add_camera(spec: mujoco.MjSpec, robot: RobotSpec, c: CameraSpec) -> None:
     body.add_camera(name=c.name, pos=list(c.pos), quat=quat, fovy=c.fovy)
 
 
+def load_robot_spec(robot: RobotSpec) -> mujoco.MjSpec:
+    """The robot's vendored MJCF, or one prefixed copy of it per mount."""
+    if not robot.mounts:
+        return mujoco.MjSpec.from_file(str(robot.mjcf))
+    spec = mujoco.MjSpec()
+    first = mujoco.MjSpec.from_file(str(robot.mjcf))
+    # attach() keeps the parent's physics options, so take the arm file's own (e.g. its
+    # implicitfast integrator, which its stiff PD actuators are tuned for) and angle units.
+    spec.option.integrator = first.option.integrator
+    spec.option.timestep = first.option.timestep
+    spec.option.cone = first.option.cone
+    spec.option.impratio = first.option.impratio
+    spec.compiler.degree = first.compiler.degree
+    for m in robot.mounts:
+        child = mujoco.MjSpec.from_file(str(robot.mjcf))
+        root = child.body(m.body)
+        if root is None:
+            raise ValueError(f"{robot.id}: mount body '{m.body}' not in {robot.mjcf.name}")
+        frame = spec.worldbody.add_frame(pos=list(m.pos), quat=list(m.quat))
+        frame.attach_body(root, m.prefix, "")
+        for old, new in m.cameras:
+            cam = spec.camera(old)
+            if cam is None:
+                raise ValueError(f"{robot.id}: camera '{old}' not in mount '{m.prefix}'")
+            cam.name = new
+    return spec
+
+
 @dataclass(frozen=True)
 class BuiltScene:
     model: mujoco.MjModel
@@ -78,7 +106,7 @@ def build_scene(robot: RobotSpec, scene: str = "cubes", seed: int = 0) -> BuiltS
     if not robot.mjcf.exists():
         raise FileNotFoundError(f"{robot.mjcf} missing - run scripts/fetch_assets.sh")
 
-    spec = mujoco.MjSpec.from_file(str(robot.mjcf))
+    spec = load_robot_spec(robot)
     world = spec.worldbody
 
     for s in robot.extra_sites:

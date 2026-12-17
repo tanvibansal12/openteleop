@@ -56,6 +56,16 @@ Each milestone lists acceptance criteria. ✅ = met and verified (test or manual
 - ✅ ALOHA gravity feed-forward in the controller (physics unchanged): static sag 15.7 → 0.0 mm.
   *`test_gravity.py` (sag removed with it, still present without it, closed-form check against
   inverse dynamics, actuator validation, bit-exact command replay).*
+- ✅ I2RT YAM in simulation (Menagerie `i2rt_yam/yam_linear_4310`, MIT, same pinned commit): single
+  arm and a side-by-side pair composed from one arm file (`RobotSpec.mounts`). Home, workspace, cube
+  region and zone measured by IK (top-down grasps solve floor-free out to ~0.5 m; in the pair the
+  cube region is the left arm's and the zone the right's, so placing needs a handover). *Composed
+  pair checked equal to two vendor arms (options, ranges, gains, armature, friction, masses,
+  gravcomp, geoms, exclusions, couplings); all per-robot tests run on both; `test_pick` on YAM:
+  cube lifted 97 mm, carried 57 mm, 0.8 mm slip (with the gripper held open the test fails);
+  YAM-pair handover task scripted to success; browser: pair loads, renders and jogs (IK
+  converged, 0.44 mm). Measured, not fixed: the 109 g wrist camera is Menagerie's one
+  uncompensated body, so the arm holds 2.8 mm low. No YAM hardware adapter yet.*
 - ✅ Hardware adapter **skeleton** for SO-101 via LeRobot (`adapters/so101_lerobot.py`):
   `RobotAdapter` over LeRobot's `SO101Follower` (calibrated degrees ↔ rad, gripper % ↔ opening),
   FK from the same compiled model, double activation gate (`activate=True` +

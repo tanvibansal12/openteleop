@@ -1,4 +1,6 @@
-"""Bimanual (ALOHA) behaviour: per-arm commands, recording shapes, and a real handover."""
+"""Bimanual behaviour (ALOHA; YAM pair): per-arm commands, recording shapes, and real handovers."""
+
+from collections.abc import Callable
 
 import mujoco
 import numpy as np
@@ -19,11 +21,17 @@ def _down(side: str) -> list[float]:
     return out.tolist()
 
 
+def _yam_down(side: str) -> list[float]:
+    """YAM top-down grasp: grasp_site z (out of the gripper) -> world -z; both arms face +x."""
+    return [0.0, 0.0, 1.0, 0.0]  # 180 deg about y
+
+
 class Driver:
     """Drives the runtime the way an operator would: interpolated per-arm Cartesian targets."""
 
-    def __init__(self, rt: Runtime):
+    def __init__(self, rt: Runtime, down: Callable[[str], list[float]] = _down):
         self.rt = rt
+        self.down = down
         self.seq = 0
         self.pos = {a.id: rt.adapter.get_state().ee_pos[i].copy() for i, a in enumerate(rt.robot.arms)}
 
@@ -36,7 +44,7 @@ class Driver:
         n = int(seconds / self.rt.control_dt)
         for k in range(1, n + 1):
             p = start + (goal - start) * min(1.0, k / (0.7 * n))
-            self.rt.cartesian_target(self._next(), p.tolist(), _down(arm), "test", arm)
+            self.rt.cartesian_target(self._next(), p.tolist(), self.down(arm), "test", arm)
             self.rt.tick()
         self.pos[arm] = goal
 
@@ -157,3 +165,47 @@ def test_handover_task_on_aloha_succeeds() -> None:
     ep = rt.finished[-1]
     assert ep.meta["outcome"] == "success" and ep.meta["task_id"] == "handover_red"
     assert ep.arrays["ee_pos"].shape[1] == 2
+
+
+def test_handover_task_on_yam_pair_succeeds() -> None:
+    """Same handover on two YAMs side by side: the left arm takes the red cube to the centre
+    line, the right arm carries it to the zone. Measured: the left arm reaches none of the zone
+    top-down, the right arm only the cube region's nearest corner."""
+    rt = Runtime("yam_bimanual", "cubes")
+    rt.start_task("handover_red")
+    rt.set_armed(True)
+    dr = Driver(rt, _yam_down)
+    m, d = rt.adapter.model, rt.adapter.data
+    cube = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "cube_0")
+    dr.hold(0.3)
+    c0 = d.xpos[cube].copy()
+    up = np.array([0.0, 0.0, 0.10])
+    mid = np.array([c0[0], 0.0, c0[2]])
+    (zx, zy), _ = rt.robot.place_zone  # type: ignore[misc]
+    zone = np.array([zx, zy, c0[2]])
+
+    dr.move("left", c0 + up, 2.0)
+    dr.move("left", c0, 1.0)
+    dr.grip("left", 0.0, 0.8)
+    dr.move("left", c0 + up, 1.0)
+    dr.move("left", mid + up, 1.5)
+    dr.move("left", mid + [0, 0, 0.003], 1.0)
+    dr.grip("left", 1.0)
+    dr.move("left", mid + up, 0.8)
+    dr.move("left", np.array([0.20, 0.30, 0.25]), 1.0)  # back over its own base, clear of the centre
+    assert rt.task is not None and rt.task.arms_contacted == {"left"}
+
+    dr.move("right", mid + up, 2.0)
+    dr.move("right", mid, 1.0)
+    dr.grip("right", 0.0, 0.8)
+    dr.move("right", mid + up, 1.0)
+    dr.move("right", zone + up, 1.5)
+    dr.move("right", zone + [0, 0, 0.003], 1.0)
+    dr.grip("right", 1.0)
+    dr.move("right", zone + up, 0.8)
+    dr.hold(1.0)
+
+    assert rt.task.arms_contacted == {"left", "right"}
+    assert rt.task.status == "success", (rt.task.checks, d.xpos[cube])
+    ep = rt.finished[-1]
+    assert ep.meta["outcome"] == "success" and ep.meta["robot_id"] == "yam_bimanual"

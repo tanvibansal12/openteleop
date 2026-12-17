@@ -10,7 +10,8 @@ is **untested** and disabled unless you explicitly enable it (see below).
 
 What works today (all verified by tests and/or in the browser):
 
-* SO-101 (5-DoF + jaw), Franka Panda (7-DoF + hand) and bimanual ALOHA 2 (2 × 6-DoF + grippers)
+* SO-101 (5-DoF + jaw), Franka Panda (7-DoF + hand), bimanual ALOHA 2 (2 × 6-DoF + grippers), and
+  the I2RT YAM, alone or as a side-by-side pair (6-DoF + linear gripper + wrist camera; simulation only)
   from MuJoCo Menagerie, rendered from the compiled MuJoCo model; poses streamed from the simulator.
   Robots are registry entries: ALOHA needed no robot-specific runtime or frontend code.
   ALOHA uses controller-side gravity feed-forward (physics keeps full gravity).
