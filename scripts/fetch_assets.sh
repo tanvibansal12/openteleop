@@ -25,7 +25,7 @@ fetch_hand_model() {
 }
 fetch_hand_model
 
-DIRS=(robotstudio_so101 franka_emika_panda aloha)
+DIRS=(robotstudio_so101 franka_emika_panda aloha i2rt_yam)
 have_all() { for d in "${DIRS[@]}"; do [[ -d "$DEST/$d" ]] || return 1; done; }
 if [[ -f "$DEST/.commit" && "$(cat "$DEST/.commit")" == "$MENAGERIE_COMMIT" ]] && have_all; then
   echo "Menagerie assets already present at $MENAGERIE_COMMIT"; exit 0

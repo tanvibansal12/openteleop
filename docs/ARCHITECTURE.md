@@ -157,6 +157,10 @@ gripper and one read per tick has not been checked against the real Feetech bus 
 position actuators, home, velocity limits, EE site, IK mode, root body, gripper mapping) plus workspace
 and object/zone regions, then run the test suite: IK round-trip tests run per arm and the runtime
 tests run per robot. The frontend needs no change (ALOHA was added this way).
+A robot built from several copies of one arm file (the YAM pair) lists `mounts` instead: each copy
+is attached with a name prefix (`left/`, `right/`) at its own base pose, the arm file's physics
+options are kept (attach would otherwise keep the parent's defaults: YAM's stiff finger PD is tuned
+for `implicitfast`), and cameras are renamed to plain identifiers because they become dataset keys.
 
 **Add an input device:** produce the same commands (`cartesian_target`, `joint_targets`,
 `gripper`, `stop`) through the store's `send` with a `source` tag. Keyboard jog (`useKeyboard.ts`)
